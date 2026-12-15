@@ -7,7 +7,7 @@ disable-model-invocation: true
 effort: high
 ---
 
-Implement work package $wp from 9.1 of `SPEC.md`. Handle only this work package. `$wp` is two digits, for example `04`.
+Implement work package $wp from 3D-12.1 of `SPEC.md`. Handle only this work package. `$wp` is two digits, for example `04`.
 
 ## Before starting
 
@@ -16,7 +16,7 @@ Run `git fetch --prune origin`. If local `main` is only behind `origin/main` (`g
 Stop and tell Martin if any of these fails:
 
 - The working tree is clean, and local `main` has no commits that are not on `origin/main`.
-- Every dependency of $wp in 9.1 is done: `git log origin/main --oneline` has a commit whose subject ends with `(WP NN)` for it. "all" means every other package.
+- Every dependency of $wp in 3D-12.1 is done: `git log origin/main --oneline` has a commit whose subject ends with `(WP NN)` for it. "all" means every other package.
 - No branch `wp$wp` exists yet, locally or on `origin`.
 
 Then create the branch: `git switch -c wp$wp --no-track origin/main`.
