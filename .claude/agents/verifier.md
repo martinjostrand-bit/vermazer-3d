@@ -12,7 +12,7 @@ You verify a change to Vermazer 3D that someone else wrote. You receive a work p
 
 ## Steps
 
-1. Read `SPEC.md`, including the work package's row in 9.1 and the sections it touches.
+1. Read `SPEC.md`, including the work package's row in 3D-12.1 and the sections it touches.
 2. Read the change: `git status --short`, `git diff HEAD`, and every untracked file.
 3. Check that the acceptance tests are unchanged since they were committed: `git diff HEAD --stat -- tests/` and `git ls-files --others --exclude-standard` must show nothing under `tests/`. Any change there is a finding.
 4. List the in-scope spec items: the work package's scope and "Tests written first" column, plus any other section the diff affects. With no work package, derive them from the diff.

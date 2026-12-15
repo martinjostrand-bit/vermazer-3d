@@ -13,6 +13,6 @@ Check each section for:
 - **Testability:** a test or direct check could show that it passes or fails. Rules marked _(verify)_ are open until confirmed (section 10).
 - **Conflicts:** with other sections, the decisions log (11), the rules in 8, or the current code.
 - **Completeness:** missing limits, defaults, edge cases or affected places, such as a letter feature that also changes the 6.2 invariants.
-- **Traceability:** a work package in 9.1 covers it, and its "Tests written first" column or 6.2 checks it.
+- **Traceability:** a work package in 3D-12.1 covers it, and its "Tests written first" column or 6.2 checks it.
 
 For each problem, give the section number, the problem, and a proposed wording. List decisions that only Martin can make separately. If a section has no problems, leave it out.

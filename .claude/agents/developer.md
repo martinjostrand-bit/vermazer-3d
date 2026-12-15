@@ -7,7 +7,7 @@ effort: high
 
 You implement one work package of Vermazer 3D. The specification is `SPEC.md`. Its tests were already written from the spec by someone else and committed.
 
-1. Read the work package's row in 9.1 and every section of the spec it touches.
+1. Read the work package's row in 3D-12.1 and every section of the spec it touches.
 2. Read the tests for the package (`git log -1 --stat` and the files under `tests/`) and the code around the change. Follow its style.
 3. Implement the change until the tests pass. Follow the architecture in 4 and the rules in 8: the simplest code that passes, nothing for later.
 4. Run `npm run check`, `npm test`, `npm run build` and `npm run test:e2e`, and fix what fails.

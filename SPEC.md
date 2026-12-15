@@ -1,102 +1,285 @@
 # Vermazer 3D — Specification
 
-Dec 15, 2026 · @Martin · Draft v0.1
+Dec 15, 2026 · @Martin · Draft v0.3
 
-## Origin and inherited rules
+- v0.1: first draft, from the addendum to the Vermaze 82 specification.
+- v0.2: decisions after the first spec review: sections numbered 3D-1 to 3D-14; a free-moving Vermazer with free aim, Mazerats still on the grid (3D-3); new controls with pointer lock (3D-4); screens, HUD, maze guide and sound kept from Vermaze 82 in 3D form (3D-5 to 3D-8); radar and X-ray made exact (3D-9, 3D-10); overrides of 4, 5, 6 and 8 (3D-11); milestones M1–M4 and work packages from WP 04 (3D-12); decisions log (3D-14).
+- v0.3: after the review of v0.2: overlap for every real footprint, the ghost half by overlap area, the turn on a death tick, hits on a bounce tick (3D-3); pointer lock at a game's end and held inputs at start (3D-4); exact death flash, radar and sound distances (3D-7 to 3D-9); interim behaviour before WP 12 and WP 17, WP 05 split, WP 05 bridging rules, WP numbers 04–18 (3D-12); overrides of 5.5 and 6.3 (3D-11).
+
+## 3D-1 Origin and inherited rules
 
 Vermazer 3D started as an addendum to the Vermaze 82 specification, and became a project of its own on Dec 15, 2026. `VERMAZE82-SPEC.md` is a frozen copy of the Vermaze 82 specification at version 1.3.0 (spec v0.30, commit 8fdb2b3 of `martinjostrand-bit/snipes-web`), and `src/core/` and its tests are copied from the same commit.
 
-- Everything in `VERMAZE82-SPEC.md` holds for Vermazer 3D unless this document says otherwise: the rules (2), the architecture (4), tooling and CI (5), testing (6), publishing (7), the guardrails (8) and how work packages run (9.2). Section numbers without a document name refer to it.
-- Its 2D presentation (3, 3.1–3.4, the sprites, sounds and effects) does not apply; this document replaces it.
-- Where it names Vermaze 82's repository, Worker, URL or release title, read this project's: `martinjostrand-bit/vermazer-3d`, the Worker `vermazer-3d`, `https://vermazer-3d.martin-jo-strand.workers.dev` and "Vermazer 3D X.Y.Z".
-- **Porting rules.** The two games now keep separate copies of the rules. A rule change or bug fix in either is carried over by hand, in its own pull request, and the CHANGELOG says where it came from (for example "Ported from Vermaze 82 1.4.0").
+- **What holds.** Sections 1, 1.1, 2, 4–8, 9.2, 10 (its _(verify)_ items only; open questions are in 3D-13) and 11 of `VERMAZE82-SPEC.md` hold for Vermazer 3D unless this document says otherwise. Section 3 and its subsections hold only where this document keeps a part of them by name. Sections 9 and 9.1 do not hold; 3D-12 replaces them.
+- **References.** A bare section number, such as 2.5, refers to `VERMAZE82-SPEC.md`. This document's sections are numbered 3D-1, 3D-2 and so on, and are always cited with the prefix. Tests cite them the same way, for example `describe("3D-9 Radar", …)`.
+- **Names.** Where `VERMAZE82-SPEC.md` names Vermaze 82's repository, Worker, URL, page title or release title, read this project's: `martinjostrand-bit/vermazer-3d`, the Worker `vermazer-3d`, `https://vermazer-3d.martin-jo-strand.workers.dev`, "Vermazer 3D" and "Vermazer 3D X.Y.Z". Where it says "version 1" or a version number, it means Vermaze 82's; this project's versions are in 3D-12.
+- **Porting.** `VERMAZE82-SPEC.md` is never edited. A rule change or bug fix from Vermaze 82 is carried over only when Martin decides to, by hand, in its own pull request. The pull request writes the change into this document as an override that names the section it changes, together with the code, and the CHANGELOG says where it came from (for example "Ported from Vermaze 82 1.4.0"). Nothing here obliges a change to Vermaze 82.
 - Version 0.1.0 is the skeleton: tooling, CI, the copied rules with their tests, and a page that shows the title and version.
 
-## Purpose
+## 3D-2 Purpose
 
-Vermazer 3D is a separate game, not a mode of Vermaze 82. It keeps the rules of Vermaze 82 (maze, Mazerats, nests, ricocheting shots, scoring) and shows them in first person through the eyes of the Vermazer.
+Vermazer 3D is a separate game, not a mode of Vermaze 82. It keeps the rules of Vermaze 82 (maze, Mazerats, nests, ricocheting shots, scoring, skill levels, campaign) and shows them in first person through the eyes of the Vermazer.
 
 - Own name, own splash screen, own URL and own release cycle.
 - Same MIT license, copyright holder and credits as Vermaze 82: specification by Martin Strand, coding by Claude.
-- Gameplay rules are inherited from the Vermaze 82 specification unless this addendum says otherwise.
-- Two additions exist only in Vermazer 3D: the radar and X-ray walls.
+- The Vermazer moves and aims freely (3D-3); everything else keeps the grid rules of 2.
+- Two gameplay additions exist only in Vermazer 3D: the radar (3D-9) and X-ray walls (3D-10).
+- Desktop browsers only, up to and including 1.0.0; touch controls come in a later version (3D-11).
 
-## Splash screen
+## 3D-3 The free-moving Vermazer
 
-The game opens on its own splash screen, visually distinct from Vermaze 82 but clearly from the same family.
+This section replaces the parts of 2.2, 2.5 and 2.10 that move the Vermazer and its shots in whole cells and 8 directions. Mazerats, ghosts, nests and Mazerat shots keep every rule of 2, on the grid. Everything in 2.2 and 2.5 not named here holds: lives, the 120-tick respawn and game-over delays, the safe spot, instant death, the 13-tick fire rate, hits, bounce counts and the order within a tick (2.4).
 
-- Title: **Vermazer 3D**. Subtitle: _Mutant Sniper Maze Rats_.
-- Background: a slow first-person drift through a dim maze corridor, rendered live by the game engine.
-- Shown: start prompt ("Click to play" on desktop, "Tap to play" on mobile), a short controls summary, high score, credits line and a link to the source repository.
-- Starting the game also requests pointer lock on desktop, since that needs a user click anyway.
-- Pressing Esc during play pauses the game and returns to a pause overlay styled like the splash screen.
+**Position and heading.**
 
-## Rendering and world
+- The Vermazer's position (x, y) is its footprint's top-left corner in cells, as real numbers, with 0 ≤ x < 256 and 0 ≤ y < 240 (wrap-around, 2.1). Its footprint stays 4 × 4 cells and axis-aligned; it does not turn with the heading.
+- Its **heading** θ is in degrees, 0 ≤ θ < 360: 0 points toward increasing columns (east on the map), 90 toward increasing rows (south), so angles increase clockwise when the map is seen from above. Its direction vector is (cos θ, sin θ).
+- Its **centre** is (x + 2, y + 2).
+- Its **grid position** is (round(x), round(y)) with `Math.round` and wrap-around. Every rule of 2 that measures a distance or a direction to the Vermazer, or uses the position where it died (2.2, 2.4), and the maze guide (3D-7), uses the grid position. Every rule that asks whether something overlaps or is blocked by the Vermazer, or touches it, uses its exact footprint.
+- **Overlap,** for every footprint with a real position (the Vermazer's and its shots'): it overlaps a cell, or another footprint, when they share an area greater than zero, with wrap-around. Sharing only an edge or a corner is not overlap.
+- **Start and respawn:** at the block start position of 2.10 (whole numbers), with the heading of the first open side of that block's room (2.10), in the order east 0, south 90, west 180, north 270. Every room has an open side, because the rooms form a tree.
 
-The game renders with Three.js (WebGL) on the same grid as Vermaze 82; each maze cell becomes a floor tile and each wall a solid block.
+**Input per tick.** The core's input for the Vermazer is: forward −1, 0 or 1; strafe −1, 0 or 1 (1 is to the right of the heading); turn, in degrees, any real number (positive turns clockwise); fast, true or false; fire, true or false. How keys and the mouse make it is in 3D-4.
 
-- Camera at eye height in the Vermazer's cell, with smooth movement between cells and free horizontal turning. No jumping and no vertical aim.
-- Mazerats and nests are simple low-poly or billboard sprites with a retro look; shots are bright projectiles that ricochet as in Vermaze 82.
-- The maze edges wrap as in Vermaze 82. The renderer draws neighbouring copies of the maze near the edge so the player can see across it without a visible seam.
-- Audio is positional (Web Audio), so Mazerats approaching from behind or the side can be heard before they are seen.
-- Target: 60 fps on a mid-range laptop and a recent phone.
+**Moving, in the Vermazer-move stage of each tick (2.4), while it is in play:**
 
-## Controls
+1. θ becomes (θ + turn) mod 360; a result of 360 becomes 0. The turn is made also on a tick the Vermazer dies by touching a wall. While it is out of play, turn is ignored, and a respawn sets the heading as in Start and respawn.
+2. The move vector is forward · (cos θ, sin θ) + strafe · (cos(θ + 90), sin(θ + 90)), multiplied by 1/√2 when forward and strafe are both non-zero, and by the speed: 1/3 cell per tick (20 cells/s), or 1/2 cell per tick (30 cells/s) while fast is held. A zero vector is no move.
+3. The move is made **one axis at a time**, x first, then y. On each axis the footprint moves by that axis's part. If the footprint at the new place overlaps a wall cell, then:
+   - **with deadly walls off,** it stops flush against the wall on that axis: moving east, x becomes c − 4 for the nearest wall column c it would overlap; west, x becomes c + 1; south and north likewise on y. The part along the other axis is still made, so the Vermazer slides along walls (this replaces the slides of 2.2);
+   - **with deadly walls on,** the Vermazer **touches the wall**: it dies on that tick where it stood at the start of the tick, and makes no part of the move (this replaces "Touching a wall" in 2.2 and 2.10). Passing next to a wall, flush or not, is not touching.
+4. Positions wrap around the maze edges.
 
-| Action                    | Desktop                 | Mobile                                              |
-| ------------------------- | ----------------------- | --------------------------------------------------- |
-| Move forward/back, strafe | W A S D or arrow keys   | Left virtual stick                                  |
-| Turn                      | Mouse (pointer lock)    | Right virtual stick or drag on right half of screen |
-| Fire                      | Left mouse button       | Fire button                                         |
-| X-ray walls               | Hold right mouse button | X-ray button (hold)                                 |
-| Pause                     | Esc                     | Pause button                                        |
+Corner gaps (2.1) need no rule of their own: moving one axis at a time, the 4 × 4 footprint cannot pass through one. Nests and ghosts do not block the Vermazer; touching a Mazerat (its footprint overlaps the Mazerat's cells) kills it, as in 2.2.
 
-Mouse sensitivity is adjustable in the pause overlay and remembered between sessions.
+**Firing.** On a tick when fire is held, fast is not held, and at least 13 ticks have passed since its last shot (2.5), the Vermazer fires one shot along θ, after this tick's turn:
 
-## Radar
+- The shot is 2 × 2 and starts just outside the Vermazer's footprint: its centre is the Vermazer's centre plus t · (cos θ, sin θ), with t = 3 / max(|cos θ|, |sin θ|), so the two footprints share at most an edge. If the shot's footprint there overlaps a wall cell, no shot is fired and no time is used.
+- It moves 0.6 cells per tick along its direction (36 cells/s, 2.5), on every tick from the tick after it appears.
+- **Hits,** in the first stage of every tick (2.4), as in 2.5: a shot whose footprint already overlaps a cell of an entity hits it and does not move; otherwise it moves and hits what it overlaps at its new place. The first of nests, Mazerats, ghosts and the Vermazer, in the order of 2.5, is hit. A shot that overlaps both halves of a Mazerat hits the half it overlaps by the larger area, the face half on a tie. This replaces "the left half on a tie" of 2.4 for the Vermazer's shots only; Mazerat shots keep it.
+- **Walls:** a shot moves one axis at a time, x first, then y, as the Vermazer does. If its footprint on an axis would overlap a wall cell, that axis is **blocked**:
+  - **with bouncing shots off** (2.6), or with no bounces left, the shot disappears where it stood at the start of the tick, and hits nothing more;
+  - **head-on:** if the shot's direction is within 10° of the blocked axis (blocked on x and |dy| ≤ tan 10° · |dx|, or the same with x and y swapped), it stops and disappears in the same way, whatever bounces it has left;
+  - **otherwise it bounces:** the blocked axis's part of its direction is reversed, the shot keeps its place on that axis, and one bounce is used. A shot blocked on both axes in one tick bounces twice.
+- **Bounces:** when the letter has bouncing shots (2.6), every shot the Vermazer fires draws N, uniformly from 1 to 8, from the game's PRNG; with the feature off no draw is made. From its first bounce on, the shot can hit the Vermazer and kills it as a Mazerat's shot does (2.5), including in the hit check at its new place on the tick of the bounce.
+- Mazerat shots are unchanged (2.4, 2.5). One kills the Vermazer when its footprint overlaps the Vermazer's exact footprint.
 
-A round radar in the top-right corner shows nests in red and groups of Mazerats in green, over an area about the size of one screen in Vermaze 82.
+**Determinism** (4.3) is required within one JavaScript engine: positions and headings are JavaScript numbers, and `Math.cos` and `Math.sin` may differ in the last bit between engines.
 
-- **Range:** the radar covers the same number of maze cells as the visible playfield in Vermaze 82, centred on the Vermazer. It wraps across maze edges like the maze itself.
-- **Orientation:** heading-up; the Vermazer is a fixed arrow in the centre pointing up, and the map turns around it.
-- **Nests:** one red dot per nest.
-- **Mazerat groups:** Mazerats within 2 cells of each other merge into one green dot whose size grows with the number of Mazerats in the group.
-- **Close threats:** a lone Mazerat within 3 cells of the Vermazer gets its own small green dot, so it is never hidden in a group.
-- **Walls:** not shown; the maze layout is found with X-ray walls.
-- **Size:** about 20% of the screen height on desktop; on mobile it is placed so it does not overlap the touch controls.
+## 3D-4 Controls
 
-## X-ray walls
+This table replaces 2.8. Letter keys work in either case. The keys that change the screen, the skill level, pause or mute act on a key press, not on its auto-repeat (3, Keys).
 
-Holding the right mouse button (the X-ray button on mobile) makes all walls semi-transparent for a limited time, so the player can see the maze layout and what lies behind the walls.
+| Action             | Desktop                                                                                    |
+| ------------------ | ------------------------------------------------------------------------------------------ |
+| Move forward, back | W, S, or the Up and Down arrows                                                            |
+| Strafe left, right | A, D                                                                                       |
+| Turn               | Mouse, while the pointer is locked; Left and Right arrows                                  |
+| Move faster        | Hold Shift; no shot is fired while it is held (2.5)                                        |
+| Fire               | Left mouse button or Space, along the heading                                              |
+| X-ray walls        | Hold the right mouse button or X (3D-10)                                                   |
+| Pause, resume      | P pauses and resumes; losing the pointer lock pauses; a click on the pause overlay resumes |
+| Quit               | Q while paused goes to the splash screen (3D-5)                                            |
+| Mute               | M while playing, paused, or on the won, game-over, level and celebration screens           |
 
-- **Sight only:** walls still block movement, Mazerats and shots, and ricochets work as normal.
-- **Edges stay solid:** wall outlines are drawn as solid lines at all times, so the shape of the maze stays readable when the surfaces fade to about 25% opacity.
-- **Enemies behind walls:** Mazerats and nests seen through walls glow faintly so they stand out.
-- **Energy:** an X-ray meter next to the radar. Full meter = 5 seconds of X-ray. It drains only while X-ray is active and recharges in 15 seconds when not in use. X-ray cannot start below 10% energy.
-- **Transition:** walls fade in and out over about 0.2 seconds, not instantly.
-- **Mazerats are unaffected:** they cannot see through walls and do not react to X-ray.
+- **Opposite keys:** forward and back cancel, as do strafe left and right, and turning left and right. W and the Up arrow held together count once.
+- **Keyboard turning:** 3° per tick (180°/s) while Left or Right is held.
+- **Mouse turning:** 0.1° per pixel of horizontal mouse movement, times the sensitivity. Movement between two ticks is added up and given to the next tick's turn. The camera is drawn at the heading of the last tick plus the mouse turn not yet given to a tick, so turning shows without waiting for a tick.
+- **Sensitivity** is set on the pause overlay with a slider, or with the Left and Right arrows while paused, from 0.2 to 3.0 in steps of 0.1, default 1.0, and stored locally under `vermazer-3d.sensitivity`. A stored value that is not a number, or is outside 0.2–3.0, counts as 1.0; one in range is rounded to the nearest step of 0.1. If storage is not available the setting works for the page's life.
+- **Held inputs:** a mouse button or key that is held when a game starts or resumes, or when the lock is requested, does nothing in the game until it is released, as with the key that leaves the start screen (3).
+- **The context menu** is suppressed on the game page, so the right mouse button can hold X-ray.
 
-## Code and repository
+**Pointer lock.** Starting a game (3D-5), a campaign level included, requests pointer lock.
 
-Vermazer 3D has its own repository, `martinjostrand-bit/vermazer-3d`, with the same tooling, CI and publishing setup as Vermaze 82 (Origin and inherited rules). It was first planned inside the Vermaze 82 repository, with the rules in a `shared/` folder; that plan was dropped on Dec 15, 2026, in favour of separate tracks.
+- While a game is being played, losing the lock for any reason (Esc, which the browser keeps for leaving the lock, a tab switch or a window blur) pauses the game. Esc itself is not a game key while playing.
+- A click on the pause overlay, or P, resumes and requests the lock again.
+- When a game is won or over, or a campaign level is cleared, the page exits the lock; this does not pause.
+- If the lock is refused or not supported (as in the e2e tests), the game plays without it: the mouse does not turn, the arrow keys do, and a click on the game requests the lock again.
 
-- `src/core/` holds the rules, copied from Vermaze 82, with no rendering code (4.2, 4.3).
-- Vermazer 3D adds its own renderer, controls, radar, X-ray, splash screen and audio.
-- Keep it simple: no engine framework beyond Three.js, its one runtime dependency (8), and no build steps that Vermaze 82 does not already have.
-- Stored values use keys that begin with `vermazer-3d.`; the games are served from different origins, so they share none.
+## 3D-5 Screens
 
-## Open questions
+This section replaces the screen flow of 3 (Screens), the start screen (3.1) and the layouts of the level and celebration screens (3.4). The rules of 3 for the title's skill-level keys, high scores, seeds and pause in the page loop hold, and so do 2.11 and its storage. Every screen's text is HTML text over the game's canvas, so it is its own accessible text.
 
-- [ ] Radar orientation: keep heading-up, or use a fixed north-up radar?
-- [ ] Radar walls: confirm that walls are left out of the radar.
-- [ ] X-ray numbers: are 5 seconds of use and 15 seconds of recharge the right feel, or should they be tuned after playtesting?
-- [ ] Should Mazerats be able to wound the Vermazer from behind without warning, or should a hit direction indicator flash on screen?
-- [ ] Is mobile support required for the first release, or can it follow later?
+**Flow:** splash → playing ⇄ paused → won or game over → playing again or splash. A campaign: splash → a level ⇄ paused → level screen → the next level … → the celebration screen, or at a game over the game-over screen.
 
-Raised where this document meets the Vermaze 82 specification (Dec 14):
+**Splash screen,** shown when the page opens and wherever 3 or 3.4 return to the start screen. It is the start screen and the title in one.
 
-- [ ] Movement and aim: Vermaze 82 moves the Vermazer in 8 directions, one cell per step, and its shots fly in the same 8 directions (VERMAZE82-SPEC.md 2.2, 2.5, 2.8). Free turning, strafing and firing along the heading do not fit those rules. Options: turning snaps to the 8 directions with a smooth camera turn; or this game gets its own movement and aim rules in its copy of `src/core/`.
-- [ ] Units: does "cell" in this addendum (floor tiles, "within 2 cells", "within 3 cells") mean a character cell of Vermaze 82 spec 2.10, where walls are 1-cell lines between 15 × 11 rooms and a Mazerat is 4 × 2 cells, or a larger block? This sets the radar distances and how walls are modelled.
-- [ ] The Vermazer's 4 × 4 cell footprint and the corridor sizes (VERMAZE82-SPEC.md 2.10): where is the camera inside the footprint, and how tall are walls and sprites?
-- [ ] Mobile controls are a non-goal in 8. They are in the controls above: is that the exception for this game (see the mobile question above)?
-- [ ] Which skill levels and options does Vermazer 3D offer: the full A1–Z9 letter and digit choice, the campaign, both?
+- Title **Vermazer 3D** and subtitle _Mutant Sniper Maze Rats_, with the version "vX.Y.Z" (5.5).
+- Background: a slow first-person drift through a dim maze corridor, drawn live by the game's renderer from its own fixed seed 1, and never from the game's PRNG. The camera starts 2 cells high at the centre of the room of block (0, 0), facing that room's start heading (3D-3). It moves at 2 cells/s in straight lines between the centres of joined rooms. At each room's centre it picks the next room by its open sides, in the order straight, right, left, back, and turns toward it at 90°/s before moving on; a turn back is made clockwise.
+- The skill level and its best score, and "Space: campaign A1 to Z9, best N", as on the title (3). Typing a letter A–Z or a digit 1–9 sets it, as on the title.
+- The start prompt "Click or press Enter to play". A click on the splash outside its link, or Enter, starts a game at the skill level shown; Space starts a campaign at A1. Both request pointer lock (3D-4).
+- A controls summary: "WASD move · Mouse or ←→ turn · Click or Space fire · Right button or X: X-ray · Shift fast · P pause · M mute".
+- The credits lines of 3.1, "© 2026 Martin Strand · Specification: Martin Strand · Code: Claude" and "Open source under the MIT License", and a link "Source" to `https://github.com/martinjostrand-bit/vermazer-3d`. A click on the link opens it and does not start a game.
+- Colours from the palette (3D-6): title #35e0ff, subtitle and credits #aebdcc, prompt #35e0ff blinking as in 3.1, on the drifting maze.
+
+**Paused overlay:** "Paused", "Click or P to resume, Q to quit", and the sensitivity setting (3D-4), styled like the splash, over the game drawn as it was.
+
+**Won and game-over panels:** the lines of 3 (Won and game over), with Enter or R and Esc as there. Esc works here because the page exits the pointer lock when the game ends (3D-4).
+
+**Level and celebration screens:** the text, statistic rows, keys and timings of 3.4, as HTML text over the drifting maze of the splash. The scenes, logo and fireworks of 3.4 are left out.
+
+## 3D-6 Rendering and world
+
+This section replaces the look of 3 (Design principles, sizes, sprites, effects, Motion and View). The renderer uses Three.js with WebGL.
+
+- **Palette:** the colours of 3, design principle 3, by their roles. A new colour needs a spec change.
+- **Shading:** surfaces are flat-shaded in their palette colour by one fixed directional light and an ambient light, with no textures. Fog in #05070d starts at 30 cells and hides everything from 60 cells.
+- **World:** one world unit is one cell. The floor is #0b0e17 and the background #05070d. Each wall cell is a block 1 × 1 cell and 4 cells tall, #3d6ee8. Wall edges are drawn as lines, #3a5bd9.
+- **Wrap-around:** everything within 60 cells of the camera is drawn with wrap-around, so the maze continues across its edges without a seam.
+- **Camera:** at the Vermazer's centre, 2 cells above the floor, looking along the heading with no vertical tilt, with a horizontal field of view of 90°. The camera follows the Vermazer's position interpolated between the last two ticks by frame time, the short way across a maze edge, and without interpolation on the tick of a start or respawn.
+- **Figures** are low-poly flat-shaded models, standing on the floor, each filling its footprint of 2.10:
+  - **Mazerat,** 2 cells tall: its face half a box head #3ddc5a with a #24a844 lower band and two #05070d eyes facing its direction; its spear half an arrow-shaped prism #8dffa6 pointing in its direction.
+  - **Ghost:** the Mazerat's head alone, 2 × 2 × 2 cells, at opacity 0.6.
+  - **Nest,** 4 cells tall: a frame of the edges of a box in its colour stage (3, Nest) around a core cube that flashes.
+  - **Shots,** 1 cell above the floor: the Vermazer's alternate as in 3 between a snowflake-shaped flat star #9fdcff and a sphere #ffd84a; a Mazerat's shot is its arrow prism #8dffa6.
+- **Motion:** figures on the grid slide between steps as in 3 (Motion). The Vermazer's shots are drawn at their positions interpolated between the last two ticks.
+- **Effects,** timed by frame time as in 3, design principle 6:
+  - **Nest explosion:** the timing, colours and parts of 3 (Nest explosion), as a flat ring on the floor, 8 cubes flying out 1 cell above the floor, and the flash as a sphere #e8eef5 at the nest's centre.
+  - **Ghost burst:** the timing and parts of 3 (A ghost's burst), as the swell of the ghost's model, a ring on the floor and 10 spheres.
+  - **Death and respawn:** in place of the dissolve and build-up, the view fades to #05070d over 600 ms when the Vermazer dies, and back over 400 ms when it respawns. While it is out of play the camera stays where it died.
+  - **Deadly walls:** while they are on, wall edges are drawn #9fdcff instead of #3a5bd9. There are no sparks or air puffs.
+- **Target:** 60 fps in the 6.4 check on the laptop named in 3D-13.
+
+## 3D-7 HUD, death flash and maze guide
+
+- **HUD:** the status line of 3 (HUD), with its fields and order, as HTML text along the top-left of the screen, #cccccc.
+- **Death flash:** when the Vermazer dies, a band in #f03c3c along the screen edge shows where the kill came from.
+  - **Direction:** from the Vermazer's centre to the centre of the killer's footprint (the shot, Mazerat or ghost), by the shortest wrapped offset, at the tick it died; for a wall, the direction of the move on the axis that touched it (x is tested first, 3D-3). If several things kill on one tick, the first in the order of the tick (2.4) counts. The angle a is that direction relative to the heading: 0 ahead, positive clockwise.
+  - **Place:** the band is centred where a ray from the screen's centre at angle a (0 straight up, clockwise) meets the screen's edge. It is 25% of that edge's length long and 24 px deep, and does not wrap round a corner (it is shifted along its edge to stay on it).
+  - **Time:** its opacity falls linearly from 0.8 to 0 over 600 ms by frame time.
+  - The game state keeps the cause and the killer's footprint centre of the last death as view-only data (3, design principle 5), because the killing shot may be gone by the time the page draws. The place comes from a pure function in `render/`, so it can be unit-tested.
+- **Maze guide:** the rules of 3.3 hold, from its pure function in `core/`; the Vermazer's room is the room of its grid position's cell 2 right and 2 down. Its look in 3D: a strip on the floor across the exit's open cells, 0.25 cells wide along the middle of the exit's wall line, #35e0ff at opacity 0.6, with no blur.
+
+## 3D-8 Sound
+
+The sounds of 3.2 hold, with their layers, pitch draws, limits, mute and audio context, with these changes:
+
+- **Positional:** each sound of a Mazerat, a ghost or a nest is placed at its source with a Web Audio `PannerNode` (equal-power panning, inverse distance with reference distance 8 and maximum distance 60 cells), and the listener is at the camera, facing the heading. vermazerShot and the beeps are not placed.
+- **Distances** in this section are Euclidean, from the centre of the source's footprint to the Vermazer's centre, by the shortest wrapped offset; "within d" means ≤ d. The panner is placed at that offset from the listener.
+- **Heard area:** a mazeratShot or mazeratHit is played when its source is within 60 cells, in place of "overlaps the view" (3.2).
+- **mazeratStep,** a new sound: tone, triangle, 180 → 120 Hz, 40 ms, volume 0.10. After a frame's ticks, if any Mazerat within 30 cells moved to a new position, it plays once, at the nearest such Mazerat; at most one plays per 150 ms.
+- `?preview=sounds` has a fifth line, "5 mazeratStep", played by key 5.
+
+## 3D-9 Radar
+
+A round radar in the top-right corner shows nests in red and groups of Mazerats in green.
+
+- **Points and range:** every offset is from the Vermazer's centre to the centre of a footprint, the shortest signed offset with wrap-around (2.4). The radar covers a circle of radius 40 cells; anything farther is left out before grouping. "Within d" means ≤ d.
+- **Orientation:** heading-up. The Vermazer is a fixed arrow #e8eef5 in the centre pointing up, and the map turns around it: an offset straight ahead along the heading is drawn straight up, and one to the right of the heading to the right (not mirrored).
+- **Nests:** one dot #f03c3c of radius 2r₀ per nest still standing, at its footprint's centre.
+- **Mazerats:** Mazerats whose footprint centres are within 8 cells of each other on both axes (with wrap-around) are in the same group, and groups chain: the groups are the connected parts of that relation. A group is one dot #3ddc5a at the mean of its members' offsets, with radius r₀ · √n for n members.
+- **Close threats:** every Mazerat whose footprint's centre is within 12 cells of the Vermazer's centre, by Euclidean distance, is left out of grouping and drawn as its own dot of radius r₀.
+- **Ghosts:** each a dot #24a844 of radius r₀.
+- **Not shown:** walls, shots, destroyed nests.
+- **While out of play** the radar stays centred where the Vermazer died, at its heading then.
+- **Look:** a disc #05070d at opacity 0.8 with a ring #3a5bd9; diameter 20% of the viewport height, in pixels rounded down; r₀ is 1/80 of the diameter.
+- **Pure function:** the dots (kind, place on the radar, radius) come from a pure function in `render/` of the game state, the Vermazer's centre and heading, so it can be unit-tested.
+
+## 3D-10 X-ray walls
+
+Holding the right mouse button or X makes all walls semi-transparent, so the player can see the maze layout and what lies behind the walls.
+
+- **Sight only:** walls still block movement, Mazerats and shots, and ricochets work as normal. Mazerats cannot see through walls and do not react to X-ray.
+- **Look:** wall surfaces fade linearly to opacity 0.25 over 200 ms of frame time, and back over 200 ms when X-ray ends. Wall edges (3D-6) stay solid at all times.
+- **Through walls:** while X-ray is on, Mazerats, ghosts and nests are also drawn unlit in their palette colour at opacity 0.6 on top of the walls, so they stand out. Shots are not.
+- **Energy:** from 0 to 1, counted in ticks that run (it does not change while paused). It falls by 1/300 per tick while X-ray is on (5 s from full) and rises by 1/900 per tick while it is off (15 s from empty), never past 0 or 1.
+  - X-ray turns on when the button is pressed with energy ≥ 0.1. A press below 0.1 does nothing.
+  - It turns off when the button is released or energy reaches 0. It turns on again only with a new press, also when the button is still held after a respawn.
+  - Energy is full when each game or campaign level starts. Death does not change it. X-ray cannot be on while the Vermazer is out of play.
+  - The 5 s and 15 s are provisional and will be tuned after playtesting (3D-13).
+- **Meter:** a bar under the radar, as wide as the radar and 8 px tall, filled #35e0ff in proportion to energy over the floor colour #0b0e17, with a #3a5bd9 border, and filled #6b7a8f instead while energy is below 0.1.
+- **Where:** energy and X-ray belong to the page, not `core/`; the rules never read them, so they do not change a replay. The energy step is a pure function, so it can be unit-tested.
+
+## 3D-11 Architecture, tooling and testing
+
+These override 4–8 where they say so.
+
+- **Stack (4, 4.1):** Rendering is Three.js on WebGL, and Three.js is the one runtime dependency, added by the first renderer work package with its one-line reason (8, rule 4). Three.js is a rendering library, not a game engine in the sense of 8. Storage holds high scores, the last skill level, mute and sensitivity.
+- **Modules (4.2):** `render/` draws a `GameState` with Three.js, and also holds the radar's pure function; `input/` maps keyboard and mouse events to an `InputState`. `core/` keeps the maze guide (3.3) and the view-only data that the 3D view uses: identities (to match figures between ticks for sliding, 3D-6 Motion), bursts, the Vermazer shot count, and the cause and killer's footprint centre of the last death (3D-7). `motion` keeps the slides of Mazerats, ghosts and Mazerat shots; the Vermazer's slide and its `wait` are removed by WP 05, and the slides of its shots by WP 11. View-only data that only the 2D view used is removed: the direction of the last shot (the pupils) and which Mazerat fired on a tick (the mouth).
+- **Previews (4.3):** `?preview=sprites` and `?preview=effects` are replaced by `?preview=models`, which shows each model of 3D-6 (Mazerat in its 8 directions, ghost, nest in its 4 stages, the two Vermazer shots, a Mazerat shot) side by side, turning slowly, with their names as the page's text. `?preview=sounds` has five lines (3D-8). `?seed=N` and `?won=1` are unchanged.
+- **Versions (5.5):** the last work package of each milestone sets its version, as in 3D-12: M1 0.2.0, M2 0.3.0, M3 0.4.0, M4 1.0.0.
+- **Independence (6.3 rule 1):** tests are written from 2, the parts of 3 that a 3D- section keeps by name, the 3D- sections and 3D-12.1.
+- **Stored keys:** every stored key begins with `vermazer-3d.`; the games are served from different origins, so they share none.
+- **Files (5.1):** the root also holds `VERMAZE82-SPEC.md` and `CHANGELOG.md`. A pull request that changes `VERMAZE82-SPEC.md` is not a spec-only change (5.4); the file should never change.
+- **Tests (6.1):** the unit level covers the rules of `core/`, the radar's pure function, the X-ray energy step, the input mapping and the death flash's direction; the drawing itself is checked in the 6.4 play check, not by pixel tests.
+- **Invariants (6.2),** in addition: the Vermazer's exact footprint never overlaps a wall cell; its heading stays in [0, 360); its grid position is always within the maze.
+- **Play check (6.4)** replaces the canvas, sprite and effect items with: moving and turning feel smooth with the mouse and with the arrows, and walls slide; the maze has no visible seam across its edges; the radar matches what X-ray shows; X-ray, its meter and its fade look right; sounds come from the right side; the splash's drift runs smoothly; 60 fps on the laptop named in 3D-13 in Chrome.
+- **Scope (8):** touch and mobile controls stay out of scope until a version after 1.0.0. Gamepads and key rebinding stay out of scope.
+
+## 3D-12 Milestones and work packages
+
+This replaces 9 and 9.1. The `test-writer`, `developer`, `verifier` and `/implement-wp` read the table in 3D-12.1. Version 0.1.0 (3D-1) was set up by hand; from WP 04 on, every package runs through `/implement-wp` (9.2). Each milestone ends with green CI and a release (5.5).
+
+1. **M1 – Walkable maze (0.2.0).** The free-moving Vermazer in `core/`, the maze in Three.js, mouse and keyboard controls with pointer lock, pause, and the splash screen.
+   - Unit: moving, turning, sliding and wrap-around of 3D-3; the input mapping of 3D-4.
+   - E2E: the splash shows the title and version; Enter starts a game; P pauses and resumes.
+2. **M2 – Creatures and shooting (0.3.0).** Free-aim shots with mirror bounces, the models of Mazerats, ghosts, nests and shots, and the effects of 3D-6.
+   - Unit: firing, wall stops, bounces and the head-on stop of 3D-3.
+   - Simulation: with a scripted "stand still" input the Vermazer eventually dies.
+3. **M3 – Radar and X-ray (0.4.0).** 3D-9 and 3D-10.
+   - Unit: the radar's dots; the X-ray energy step.
+4. **M4 – Game flow, sound and campaign (1.0.0).** HUD, death flash, maze guide, the won, game-over, level and celebration screens, high scores, sound.
+   - E2E: splash → lose all lives → game over → play again, by keyboard only; a high score survives a reload; with `?won=1` a campaign reaches the level screen.
+   - Manual: Martin plays the 6.4 check and signs off when `/release` asks (6.3 rule 5).
+
+**Interim behaviour,** so that every release before 1.0.0 is playable. Each rule ends with the work package named, which removes it:
+
+- **Until WP 10,** the page opens straight into a game at A1.
+- **Until WP 12,** the game is a walk through the maze: the page starts each game with no nests (so no Mazerats are spawned), passes the state to each `step` with `cleared` set to false, so the empty level never ends, and shows no score.
+- **Until WP 17,** a game that is won or over, or a cleared campaign level, returns to the splash (before WP 10, a new game at A1 starts).
+- **Until WP 11,** fire shoots the shot of 2.5 in the one of the 8 directions nearest θ (θ/45 rounded with `Math.round`, times 45, mod 360), from the grid position (3D-3), as in 2.10.
+- **Until WP 07,** deadly walls block like ordinary walls.
+- **Until WP 06,** the rules that ask whether something overlaps, touches or is blocked by the Vermazer use the footprint at its grid position.
+
+### 3D-12.1 Work packages
+
+Size: S ≈ half a day, M ≈ a day. A package that grows beyond its size is split (9.2). "6.3 rule 2" means the test-writer commit may update the earlier tests named, and the PR names them.
+
+| WP  | Milestone | Scope                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | Tests written first                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     | Depends on | Size |
+| --- | --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------- | ---- |
+| 04  | M1        | Removes the 2D-only view data from `core/` (3D-11, Modules): the direction of the last shot and which Mazerat fired on a tick. 6.3 rule 2: removes the tests of the pupils (`tests/unit/eyes.test.ts`) and of the mouth, and renames the `describe` blocks that cite 3 or 3.3 for what stays (bursts as 3D-6, the guide as 3D-7)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  | Unit: the game state no longer has either field; the tests of bursts and the guide pass under their new names (they may already pass, 9.2)                                                                                                                                                                                                                                                                                                                                                                                                                                                              | –          | S    |
+| 05  | M1        | The free-moving Vermazer in `core/` (3D-3): real position, heading, the new input fields, turning, the move vector and speeds, moving one axis at a time with flush stops and slides, wrap-around, the grid position for every rule of 2 that reads the Vermazer's position, start heading; the interim rules for WP 06, 07 and 11 (3D-12). 6.3 rule 2: updates every earlier test whose inputs or hand-built game states need the new `InputState` and Vermazer fields; replaces the 2.2 and 2.10 tests of 8-direction steps, slides and corner gaps; moves the deadly-wall tests to WP 07; removes the "1.1 Naming" endings check of `tests/sim/replay.test.ts` and rewrites its bounce detector; re-records `tests/sim/recorded-games.json` so that together its games reach a Vermazer death, a nest hit, a ghost appearing, a bounce, and a game won or over | Unit: heading after turns, mod 360, 360 becoming 0; speed 1/3 and 1/2 per tick, forward, back, strafe and both at once (1/√2); flush stop against a wall on each of the 4 sides; sliding along a wall at 30° and 60°; no passing through a corner gap; wrap-around at all four edges; grid position rounding, and Mazerat distances and direction measured from it; the interim firing direction for θ = 22, 23, 337 and 338; deadly walls blocking as walls; turn ignored while out of play; start heading for rooms with each first open side; the 6.2 invariants of 3D-11 in simulation; determinism | 04         | M    |
+| 06  | M1        | Exact-footprint overlap (3D-3): a Mazerat touching, a ghost blocked or bursting, a Mazerat's shot killing, all by the Vermazer's exact footprint; the respawn search from the grid position where it died, and the respawn heading; the maze guide from the grid position (3D-7)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  | Unit: a Mazerat overlapping the exact footprint kills, one sharing only an edge does not; a ghost's step blocked by the exact footprint, and its burst test; a Mazerat's shot overlapping by a fraction of a cell kills; respawn spot order from the grid position; respawn heading; the guide room from the grid position. 6.3 rule 2: `tests/sim/replay.test.ts` and the recorded games, if their games change                                                                                                                                                                                        | 05         | S    |
+| 07  | M1        | Deadly walls for the free-moving Vermazer (3D-3, step 3): touching a wall on either axis kills it where it stood, with no part of the move, the turn still made. 6.3 rule 2: the deadly-wall tests moved by WP 05, and `tests/sim/replay.test.ts` and the recorded games, if their games change                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   | Unit: moving into a wall on x, on y, and at an angle with deadly walls on kills on that tick at the start position, with the turn made; moving along a wall flush to it does not; no movement input never touches; with deadly walls off the same moves slide                                                                                                                                                                                                                                                                                                                                           | 06         | S    |
+| 08  | M1        | Three.js renderer (3D-6, 3D-11): add Three.js with its one-line reason; floor, wall blocks and edge lines, fog, palette, lights; camera at the Vermazer's centre, 2 cells high, 90° field of view, interpolated the short way and not on a start or respawn tick; drawing within 60 cells with wrap-around; the fixed-tick loop; the page opens into the interim walk (3D-12) and reads `?seed=N` (4.3); no figures yet. 6.3 rule 2: `tests/e2e/smoke.spec.ts`                                                                                                                                                                                                                                                                                                                                                                                                    | Unit: camera position and direction for given positions, headings and interpolation times, across a maze edge and on a respawn tick; the wall cells drawn for a camera near each maze edge include those across it; the page's game for `?seed=N` is the core's new game for seed N, and without it a seed from the page's source (a pure URL-to-options function); the interim walk never ends by clearing; E2E: the page shows a WebGL canvas with no console errors                                                                                                                                  | 07         | M    |
+| 09  | M1        | Controls and pause (3D-4): keys and mouse to `InputState`, opposite keys, keyboard and mouse turning, the camera's pending mouse turn, held inputs, sensitivity on the pause overlay with slider and arrows and its storage, the context menu, pointer lock requests, pause on losing the lock, no pause when the page exits it, P, click to resume, play without the lock. The overlay's Q line comes with WP 17                                                                                                                                                                                                                                                                                                                                                                                                                                                 | Unit: each key's input field; opposite keys cancel; W and Up count once; 3° per tick from the arrows; mouse pixels times 0.1° times sensitivity, added up between ticks; a held input ignored until released; sensitivity's range, steps, default and bad stored values; E2E: starting a game requests the lock; P pauses and resumes; losing the lock pauses (simulated `pointerlockchange`); with the lock refused the arrows turn; the context menu does not open                                                                                                                                    | 08         | M    |
+| 10  | M1        | Splash screen (3D-5): the drift from seed 1, the skill-level keys and the stored last skill level (3), the prompt, controls summary, credits and source link; Enter, click and Space; version 0.2.0 in `package.json` and its `CHANGELOG.md` section. 6.3 rule 2: `tests/e2e/smoke.spec.ts`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       | Unit: the drift's start, speed, room order and turn speed; E2E: the splash shows the title, subtitle, version, skill level, prompt, controls and credits; typing C5 sets the skill level, and it is shown again after a reload; Enter starts a game; a click on the link does not; the 0.2.0 version and CHANGELOG section                                                                                                                                                                                                                                                                              | 09         | M    |
+| 11  | M2        | Free-aim shots (3D-3, Firing): start position outside the footprint, wall check, 0.6 cells per tick, hits in the first stage, the ghost half by overlap area, moving one axis at a time, stopping, mirror bounces, the head-on stop at 10°, bounce draws for every shot with the feature on, a bounced shot killing the Vermazer; ends the interim firing. 6.3 rule 2: the 2.5 tests of the Vermazer's 8-direction shots, and `tests/sim/replay.test.ts` and the recorded games, if their games change                                                                                                                                                                                                                                                                                                                                                            | Unit: start position for headings 0, 30, 45, 90 and 200; no shot from a wall start; speed; a shot along a corridor stops at the first wall; a bounce at 45° and 30° off each wall side; the head-on stop at 9° and a bounce at 11°; two bounces in a corner; N drawn only with the feature on; a shot hits only the first entity in the order of 2.5; the half hit by the larger area and the face half on a tie; no hit on the Vermazer before the first bounce, a kill on the bounce tick and after it                                                                                                | 10         | M    |
+| 12  | M2        | Models and motion (3D-6, Figures and Motion): Mazerat, ghost, nest with its stages and flashing core, both Vermazer shots and the Mazerat shot; sliding between steps; `?preview=models`; ends the interim walk (games start with nests and Mazerats)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | Unit: each model's footprint and height; the nest's stage colours; the Vermazer shot's shape alternating per game; drawn positions between steps; E2E: `?preview=models` shows the model names                                                                                                                                                                                                                                                                                                                                                                                                          | 11         | M    |
+| 13  | M2        | Effects (3D-6, Effects): nest explosion and ghost burst in 3D, the death and respawn fades, the deadly-wall edge colour; version 0.3.0 and its `CHANGELOG.md` section                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | Unit: the explosion's and burst's parts at chosen times, from pure functions; the fade's opacity by time; the edge colour with deadly walls on and off; the 0.3.0 version and section                                                                                                                                                                                                                                                                                                                                                                                                                   | 12         | M    |
+| 14  | M3        | Radar (3D-9): the pure function for its dots, and its drawing                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     | Unit: range 40 with wrap-around, filtered before grouping, ≤ inclusive; heading-up rotation for headings 0, 90 and 225, not mirrored; nest dots, none for destroyed nests; grouping by centres within 8 on both axes, chained, mean place, radius r₀ · √n; close threats within 12 drawn alone; ghost dots; nothing for walls and shots; centred where the Vermazer died while out of play; diameter and r₀ from the viewport height                                                                                                                                                                    | 13         | M    |
+| 15  | M3        | X-ray walls (3D-10): the energy step, turning on and off, the X key and right button, the fade, solid edges, figures drawn through walls, the meter; version 0.4.0 and its `CHANGELOG.md` section                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | Unit: energy falls 1/300 and rises 1/900 per tick and stays in [0, 1]; no start below 0.1; off at 0 and on again only after a new press, also after a respawn; full at a new game, unchanged by death, off while out of play, unchanged while paused; wall opacity by fade time; the meter's fill and colour below 0.1; the 0.4.0 version and section                                                                                                                                                                                                                                                   | 14         | M    |
+| 16  | M4        | HUD, death flash and maze guide in 3D (3D-7); the death cause and killer's centre kept in `core/`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | Unit: the HUD text; the death cause and killer's centre in the state for each cause; the flash's direction for a shot, Mazerat, ghost and wall, the first cause on a tick with several; its place for angles 0, 45, 90, 180 and 300, shifted at a corner; its size and opacity by time; the guide strip's place for an exit on each side; none at F–Z                                                                                                                                                                                                                                                   | 15         | M    |
+| 17  | M4        | Game flow screens (3D-5): won and game-over panels, Q while paused and its overlay line, high scores, `?won=1`, the campaign's level and celebration screens as HTML text, with the keys and timings of 3.4; exiting the lock at a game's end; ends the interim return to the splash                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              | Unit: panel lines and keys; level and celebration screen text and keys from 500 ms; E2E: splash → lose all lives → game over → play again by keyboard only; a high score survives a reload; with `?won=1` Space on the splash leads through the level screen to the next level; the game's end exits the lock without a pause                                                                                                                                                                                                                                                                           | 16         | M    |
+| 18  | M4        | Sound (3D-8): the sounds of 3.2 placed by panner, the heard area, mazeratStep, the audio context, M and the stored mute (3.2), `?preview=sounds` with five lines; version 1.0.0 and its `CHANGELOG.md` section                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    | Unit: which sounds play for given ticks, in and out of the heard area; panner offsets and listener heading; mazeratStep at the nearest Mazerat that moved, none for one that stayed put, at most once per 150 ms; mute and its storage; E2E: `?preview=sounds` shows five lines; M mutes and survives a reload; the 1.0.0 version and section                                                                                                                                                                                                                                                           | 17         | M    |
+
+## 3D-13 Open questions
+
+- [ ] Which laptop is the 60 fps target (3D-6, 3D-11)? Martin to name it.
+- [ ] X-ray numbers: are 5 seconds of use and 15 seconds of recharge the right feel? Tune after playtesting in M3.
+- [ ] Mobile: which version after 1.0.0 brings touch controls, and how do they look (virtual sticks, drag to turn, fire and X-ray buttons)?
+
+## 3D-14 Decisions log
+
+Dec 15, 2026, after the review of draft v0.1:
+
+- Only the Vermazer moves and aims freely; Mazerats, ghosts, nests and Mazerat shots keep the grid rules of 2, so most of the copied `core/` and its tests stay. The world keeps the character cells of 2.10.
+- With deadly walls off the Vermazer slides along walls; speeds stay those of 2.2 and 2.5; Shift is the fast key and still blocks firing.
+- Every Vermazer shot bounces like a mirror at letters with bouncing shots, except within 10° of head-on, where it stops, as straight shots do in Vermaze 82.
+- Desktop first; mobile after 1.0.0. Both the A1–Z9 choice and the campaign are kept.
+- W A S D and the Up and Down arrows move, the Left and Right arrows and the mouse turn, the left button and Space fire. Losing the pointer lock pauses; a click resumes.
+- Kept from Vermaze 82: the HUD line, the maze guide at A–E, the sounds (now positional, with a new mazeratStep) and the palette.
+- The radar is heading-up and shows no walls. X-ray energy refills at a steady rate, needs a new press after running out, and is full at each game or level start.
+- On death, an edge flash shows where the kill came from; there is no warning before a hit.
+- Figures are low-poly 3D models.
+- Ported rules are written as overrides in this document; porting is Martin's choice. `VERMAZE82-SPEC.md` is never edited.
+- This document's sections are numbered 3D-n.
+- 2D-only view data leaves `core/` (WP 04); the guide and the data the 3D view uses stay.
+
+Dec 15, 2026, after the review of draft v0.2:
+
+- Until WP 12 a game is a walk with no nests or Mazerats; until WP 17 a game's end returns to the splash.
+- WP 05 bridges to the later packages: 8-direction firing nearest the heading until WP 11, deadly walls as ordinary walls until WP 07, overlap at the grid position until WP 06.
+- A free shot over both halves of a Mazerat hits the half with the larger overlap, the face half on a tie.
+- A button or key held when a game starts or resumes does nothing until released.
+- Defaults proposed by Claude in this draft, for Martin to confirm or change: field of view 90°, camera 2 cells high, walls 4 tall, fog to 60 cells; radar radius 40, grouping within 8, close threats within 12; death flash band 25% of the edge and 24 px deep; nest dots of radius 2r₀; the interim walk built by the page; the replay test's "1.1 Naming" endings check dropped in WP 05; the turn kept on a death tick; identities kept for sliding; head-on angle 10°; sensitivity 0.2–3.0; text screens as HTML; the 3.4 scenes, logo and fireworks, sparks and air puffs left out.
