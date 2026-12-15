@@ -1,0 +1,61 @@
+# Vermazer 3D
+
+Vermazer 3D is a first-person browser maze shooter: the rules of [Vermaze 82](https://github.com/martinjostrand-bit/snipes-web), a tribute to Snipes (1982, SuperSet Software), seen through the eyes of the Vermazer, with a radar and X-ray walls of its own. See [SPEC.md](SPEC.md) for the specification and [VERMAZE82-SPEC.md](VERMAZE82-SPEC.md) for the rules it inherits.
+
+> Status: version 0.1.0, the skeleton. The rules are copied from Vermaze 82 1.3.0 with their tests; the page shows the title and version. Nothing is drawn in 3D yet.
+
+**Live:** https://vermazer-3d.martin-jo-strand.workers.dev
+
+## Requirements
+
+- Node 24 (see `.nvmrc`)
+
+## Run, check, test, build
+
+```sh
+npm ci            # install exact versions from the lockfile
+npm run dev       # dev server with hot reload
+npm run check     # type check, lint (warnings are errors), format check
+npm test          # unit and simulation tests with coverage
+npm run build     # production build to dist/
+npm run test:e2e  # build, then Playwright tests in Chromium, Firefox and WebKit
+```
+
+Install the Playwright browsers once with `npx playwright install`.
+
+`npm test` fails if line coverage of `src/core/` is below 90 %. ESLint forbids `Math.random` and `Date.now` in `src/core/`, so the game stays deterministic.
+
+## CI and deploy
+
+The site is an assets-only Cloudflare Worker (`wrangler.jsonc`), deployed by GitHub Actions only. Cloudflare's own Git integration is off.
+
+- **Pull request to `main`:** `checks` runs audit, check, tests, build, e2e and a Wrangler dry run. CodeQL scans the code. `preview` uploads a preview version and comments its URL on the PR. `checks` and CodeQL must pass before merging.
+- **Merge to `main`:** verified PRs merge automatically once `checks` and CodeQL are green. On `main`, `checks` runs again and `preview` uploads a staging preview, whose URL is in the run summary. Nothing is deployed.
+- **Release tag `v*`** (pushed by `/release`, once per milestone): `checks` runs, then `deploy` waits for approval, deploys the tested `dist/` and smoke-tests the production URL.
+
+To approve a production deploy: **Actions** → the waiting run → **Review deployments** → tick **production** → **Approve and deploy**. There is no admin bypass.
+
+Secrets (**Settings → Secrets and variables → Actions**): `CLOUDFLARE_API_TOKEN` (_Workers Scripts:Edit_ and _Account Settings:Read_ only) and `CLOUDFLARE_ACCOUNT_ID`.
+
+To roll back: `npx wrangler rollback`, or Cloudflare dashboard → Worker → **Deployments**.
+
+## Layout
+
+| Path                | Purpose                                                    |
+| ------------------- | ---------------------------------------------------------- |
+| `src/core/`         | Pure game logic, copied from Vermaze 82 1.3.0              |
+| `src/main.ts`       | Entry point                                                |
+| `tests/unit/`       | Unit tests                                                 |
+| `tests/sim/`        | Headless whole-game simulations                            |
+| `tests/e2e/`        | Playwright tests                                           |
+| `.github/`          | Workflows and Dependabot                                   |
+| `SPEC.md`           | Specification                                              |
+| `VERMAZE82-SPEC.md` | Frozen copy of the Vermaze 82 specification, for its rules |
+
+## License & credits
+
+- © 2026 Martin Strand
+- Specification by Martin Strand
+- Code by Claude
+- Released under the MIT License, see [LICENSE](LICENSE)
+- Vermazer 3D is a tribute to Snipes (1982, SuperSet Software)

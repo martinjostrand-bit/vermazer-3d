@@ -1,0 +1,6 @@
+// Spec 7: an assets-only Cloudflare Worker serving the build in dist/.
+{
+  "name": "vermazer-3d",
+  "compatibility_date": "2026-12-15",
+  "assets": { "directory": "./dist" },
+}
