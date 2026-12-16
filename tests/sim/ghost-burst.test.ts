@@ -12,8 +12,8 @@ import {
 } from "../../src/core/state";
 // Namespace imports, so that a missing export fails these tests one by one.
 
-// Spec 3 (A ghost's burst; Design principle 5), 4.3, 6.2 and 9.1 WP 29: the game state keeps the
-// positions of the ghosts that burst on the latest tick (`state.bursts`, see
+// Spec 3D-6 (Effects: Ghost burst), 3D-11 (Modules), 4.3, 6.2 and Vermaze 82's 9.1 WP 29: the
+// game state keeps the positions of the ghosts that burst on the latest tick (`state.bursts`, see
 // tests/unit/ghost-burst.test.ts) as view-only data: the rules never read it, so it never
 // changes what they decide on a later tick, and replays are unchanged.
 //
@@ -137,7 +137,7 @@ function play(seed: number, skill: string, ticks: number): Watch {
   return watch;
 }
 
-describe("3 Presentation: A ghost's burst / 6.2: the burst positions in the game state never change what the rules read", () => {
+describe("3D-6 Rendering and world: Ghost burst / 6.2: the burst positions in the game state never change what the rules read", () => {
   it.each([
     [1, "Z9"],
     [7, "Z9"],

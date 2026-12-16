@@ -729,7 +729,6 @@ describe("2.2 Vermazer / 2.4 Order within a tick: a Vermazer killed by a deadly 
     const after = step(state, fire);
     expect(look(after)).toEqual(died(state));
     expect(after.shots).toEqual([]);
-    expect(after.aim).toEqual(state.aim);
     // Guard: with deadly walls off it stays put and fires.
     const off = step(arena({ skill: "B1", walls: [wallAhead(RIGHT)] }), fire);
     expect(off.shots).toHaveLength(1);

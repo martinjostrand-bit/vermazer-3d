@@ -34,7 +34,7 @@ import {
 // Namespace imports, so that a missing export fails these tests one by one.
 import * as guide from "../../src/core/guide";
 
-// Spec 2.10 (Rooms), 3.3 and 9.1 WP 25: the maze guide.
+// Spec 2.10 (Rooms), 3.3 (kept by 3D-7) and 9.1 WP 25: the maze guide.
 //
 // The rooms and the guide come from plain functions in src/core/guide.ts, which read the maze
 // or the game state and change nothing:
@@ -288,7 +288,7 @@ describe("2.10 Sizes: a room's open sides", () => {
 
 // ===========================================================================================
 
-describe("3.3 Maze guide: the exit for each of the four sides", () => {
+describe("3D-7 Maze guide: the exit for each of the four sides", () => {
   const V = room(5, 5);
 
   it("in a room with 4 open sides, the target in the next room each way gives that exit, with the Vermazer's room as the guide room", () => {
@@ -344,7 +344,7 @@ describe("3.3 Maze guide: the exit for each of the four sides", () => {
   });
 });
 
-describe("3.3 Maze guide: which nest is the target", () => {
+describe("3D-7 Maze guide: which nest is the target", () => {
   const V = room(5, 5);
 
   it("the nest the fewest joins away, not the nearest in cells", () => {
@@ -453,7 +453,7 @@ function corridor(extra: readonly Join[] = []): Grid {
   );
 }
 
-describe("3.3 Maze guide: the guide room", () => {
+describe("3D-7 Maze guide: the guide room", () => {
   it("is the first room on the path with 3 or 4 open sides, before the target's room", () => {
     const maze = corridor();
     for (const n of [2, 3, 5, 6]) {
@@ -554,7 +554,7 @@ describe("3.3 Maze guide: the guide room", () => {
   });
 });
 
-describe("3.3 Maze guide: no guide", () => {
+describe("3D-7 Maze guide: no guide", () => {
   const maze = corridor();
   const V = room(4, 5);
   const nests = [nestIn(room(7, 5))];
@@ -608,7 +608,7 @@ describe("3.3 Maze guide: no guide", () => {
   });
 });
 
-describe("3.3 Maze guide: at letters A to E only", () => {
+describe("3D-7 Maze guide: at letters A to E only", () => {
   it("one at each of A to E and none at F to Z, at any digit", () => {
     const maze = corridor();
     const V = room(4, 5);
@@ -630,7 +630,7 @@ describe("3.3 Maze guide: at letters A to E only", () => {
   });
 });
 
-describe("3.3 Maze guide: a pure function", () => {
+describe("3D-7 Maze guide: a pure function", () => {
   it("reads the game state and changes nothing, and gives the same guide each time", () => {
     const state = game(corridor(), startIn(room(2, 5)), [nestIn(room(7, 5))]);
     const copy = structuredClone(state);
@@ -649,7 +649,7 @@ describe("3.3 Maze guide: a pure function", () => {
   });
 });
 
-describe("3.3 Maze guide: the guide moves on once the Vermazer has left the guide room", () => {
+describe("3D-7 Maze guide: the guide moves on once the Vermazer has left the guide room", () => {
   // Along row 5: room 2 (3 open sides: left, right, top), room 3 (2), room 4 (3: left, right,
   // bottom), room 5 (2), and the target in room 6. Above room 2, room (2, 4) opens left, right
   // and down.

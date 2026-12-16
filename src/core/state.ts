@@ -113,8 +113,6 @@ export interface GameState {
   readonly shots: readonly Shot[];
   /** Ticks left before the Vermazer may fire again. */
   readonly reload: number;
-  /** Spec 3: the last firing direction, where the eyes look; (0, 0), ahead, at the start. */
-  readonly aim: Point;
   /** Spec 2.3: the nests still alive. */
   readonly nests: readonly Nest[];
   /** Spec 2.4: the Mazerats on the map, in the order they appeared. */
@@ -140,9 +138,6 @@ export interface GameState {
   readonly motion: Motion;
   /** Spec 3: the identity the next Mazerat or ghost to appear gets. The rules never read it. */
   readonly nextId: number;
-  /** Spec 3: the identities of the Mazerats whose shot appeared on this tick, for drawing their
-   * mouths. The rules never read it. */
-  readonly fired: readonly number[];
   /** Spec 3: the Vermazer's shots fired so far in the game, for numbering them. The rules never
    * read it. */
   readonly shotsFired: number;
@@ -175,7 +170,6 @@ export function createGame(
     vermazer,
     shots: [],
     reload: 0,
-    aim: { x: 0, y: 0 },
     nests,
     mazerats: [],
     ghosts: [],
@@ -196,7 +190,6 @@ export function createGame(
       mazeratShots: [],
     },
     nextId: 0,
-    fired: [],
     shotsFired: 0,
     bursts: [],
   };
@@ -214,13 +207,12 @@ export function createGame(
 // step kills it, and so does a ghost that bursts. A Vermazer due to come back does so once the
 // ghosts have stepped. While a fire key is held a new shot appears next to the Vermazer in play,
 // independent of the way it moves, except while Space is held. A new shot stays where it
-// appears until the next tick. The eyes turn to the direction of a shot fired. The steps and
-// shot moves are kept for drawing them (3), and so are the Mazerats that fired; each new Mazerat
-// and ghost gets its own identity. The position of a ghost that bursts is kept for drawing it.
-// Spec 2.7: the Vermazer's shots score their kills, and on the tick the last nest, Mazerat and
-// ghost go, the level is cleared and the bonus added. Spec 2.2: the game is over at the end of
-// the 120th tick after the last death, unless the level is cleared on or before it. A game
-// that is won or over is returned unchanged.
+// appears until the next tick. The steps and shot moves are kept for drawing them (3); each new
+// Mazerat and ghost gets its own identity. The position of a ghost that bursts is kept for
+// drawing it. Spec 2.7: the Vermazer's shots score their kills, and on the tick the last nest,
+// Mazerat and ghost go, the level is cleared and the bonus added. Spec 2.2: the game is over at
+// the end of the 120th tick after the last death, unless the level is cleared on or before it. A
+// game that is won or over is returned unchanged.
 export function step(state: GameState, input: InputState): GameState {
   if (state.cleared || state.gameOver) return state;
   const { maze } = state;
@@ -407,7 +399,6 @@ export function step(state: GameState, input: InputState): GameState {
       newGhosts.length +
       spawned.mazerats.length -
       survivors.length,
-    fired: fired.fired,
     // A ghost does not move on the step it bursts on.
     bursts: ghosts
       .filter((_, i) => i === stepped.burst)
@@ -425,7 +416,6 @@ export function step(state: GameState, input: InputState): GameState {
     shots: [...flying.shots, { ...shot, number: state.shotsFired + 1 }],
     shotsFired: state.shotsFired + 1,
     reload: FIRE_TICKS - 1,
-    aim: { x: shot.dx, y: shot.dy },
   };
 }
 
