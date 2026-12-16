@@ -32,8 +32,11 @@ import { playOn as step } from "../play-on";
 // the x move. The invariants are checked exactly: the exact footprint never overlaps a wall,
 // the heading is in [0, 360), and the position and grid position are within the maze.
 //
-// Spec 3D-12: until WP 07, deadly walls block like walls, so at M to Z the Vermazer never dies
-// on a wall, and the pairs of letters that differ only in deadly walls (2.6) play the same game.
+// Spec 3D-3 (step 3) and 3D-12.1 WP 07: with deadly walls on (letters M to Z, 2.6), a move
+// whose x or y part would make the footprint overlap a wall touches the wall: the Vermazer dies
+// on that tick where it stood at the start of the tick, with its heading turned but no part of
+// the move made, loses one life and is out of play. The pairs of letters that differ only in
+// deadly walls (2.6) play the same game until the first touch.
 //
 // The Vermazer's grid position comes from `gridPosition(maze, vermazer)` in
 // `src/core/vermazer.ts`: (round(x), round(y)) with `Math.round`, wrapped into the maze.
@@ -61,6 +64,10 @@ function drawer(seed: number): (n: number) => number {
 
 function mod(n: number, size: number): number {
   return ((n % size) + size) % size;
+}
+
+function where(p: Point): Point {
+  return { x: p.x, y: p.y };
 }
 
 // The distance between a and b on a wrapping axis of `size`, the short way round.
@@ -138,6 +145,30 @@ function axisMove(
 function turned(h: number, turn: number): number {
   const next = mod(h + turn, 360);
   return next === 360 ? 0 : next;
+}
+
+// Spec 3D-3: whether the Vermazer at v, in play, touches a wall this tick with `input`: after
+// the turn, the x part of the move would make the footprint overlap a wall, or else the y part
+// would, from the place the x part took it to.
+function touchesWall(
+  maze: Grid,
+  v: GameState["vermazer"],
+  input: InputState,
+): boolean {
+  const move = moveVector(turned(v.heading, input.turn), input);
+  const [ry0, ry1] = span(v.y);
+  const xMove = axisMove(
+    v.x,
+    move.x,
+    (c) => wallIn(maze, c, c, ry0, ry1) !== undefined,
+  );
+  if (xMove.stopped) return true;
+  const [cx0, cx1] = span(xMove.to);
+  return axisMove(
+    v.y,
+    move.y,
+    (r) => wallIn(maze, cx0, cx1, r, r) !== undefined,
+  ).stopped;
 }
 
 // What a tick of the model counts, for the guards.
@@ -342,6 +373,69 @@ function walk(
   return { problems, counts, end: state };
 }
 
+// Plays `log` from `start` at a letter with deadly walls, as walk() does, checking every tick:
+// the invariants and, on a tick in play, either the touch of a wall (the Vermazer dies where it
+// stood, turned, one life fewer) or, with no touch, the move of 3D-3 with no death (nothing else
+// can kill it here).
+function walkDeadly(
+  start: GameState,
+  log: readonly InputState[],
+): {
+  problems: string[];
+  counts: Counts;
+  wallDeaths: number;
+  turnedDeaths: number;
+} {
+  let state: GameState = {
+    ...start,
+    nests: [],
+    mazerats: [],
+    ghosts: [],
+    lives: 1000,
+  };
+  const problems: string[] = [];
+  const counts = newCounts();
+  let wallDeaths = 0;
+  let turnedDeaths = 0;
+  const report = (p: string) => {
+    if (problems.length < 10) problems.push(p);
+  };
+  for (const [i, keys] of log.entries()) {
+    const input = { ...keys, fire: false };
+    const before = state;
+    state = step(state, input);
+    for (const p of checkTick(before, state, input, counts)) {
+      report(`tick ${i + 1}: ${p}`);
+    }
+    if (before.respawn > 0) continue;
+    const b = before.vermazer;
+    const v = state.vermazer;
+    if (touchesWall(before.maze, b, input)) {
+      wallDeaths++;
+      if (v.x !== b.x || v.y !== b.y) {
+        report(
+          `tick ${i + 1}: touched a wall at ${b.x},${b.y} but is at ${v.x},${v.y}`,
+        );
+      }
+      const heading = turned(b.heading, input.turn);
+      if (apart(v.heading, heading, 360) > CLOSE) {
+        report(
+          `tick ${i + 1}: died facing ${v.heading}, want ${heading} (turned by ${input.turn})`,
+        );
+      }
+      if (input.turn !== 0) turnedDeaths++;
+      if (state.lives !== before.lives - 1 || state.respawn === 0) {
+        report(
+          `tick ${i + 1}: touched a wall at ${b.x},${b.y} heading ${heading} but lives ${state.lives} (was ${before.lives}), respawn ${state.respawn}`,
+        );
+      }
+    } else if (state.lives !== before.lives || state.respawn > 0) {
+      report(`tick ${i + 1}: died at ${b.x},${b.y} without touching a wall`);
+    }
+  }
+  return { problems, counts, wallDeaths, turnedDeaths };
+}
+
 function play(seed: number, skill: string, log: readonly InputState[]) {
   let state: GameState = { ...createGame(seed, skill), lives: 1000 };
   for (const input of log) state = step(state, input);
@@ -425,18 +519,24 @@ describe("3D-11 Invariants (6.2): the exact footprint never overlaps a wall, the
 
   it.each([
     [1, "M5"],
-    [2, "R7"],
-    [3, "Z9"],
+    [2, "P3"],
+    [3, "R7"],
+    [4, "U5"],
+    [5, "W2"],
+    [6, "Z9"],
   ])(
-    "and every move follows 3D-3 at seed %d, %s, deadly walls blocking like walls (3D-12, until WP 07)",
+    "and at seed %d, %s, every touch of a deadly wall kills where the Vermazer stood, turned, and every other move follows 3D-3",
     (seed, skill) => {
       const game = createGame(seed, skill);
-      const { problems, counts, end } = walk(game, inputLog(seed + 3, TICKS));
+      const { problems, counts, wallDeaths, turnedDeaths } = walkDeadly(
+        game,
+        inputLog(seed + 3, TICKS),
+      );
       expect(problems).toEqual([]);
-      // Never killed by a wall: in play every tick, no life lost.
-      expect(counts.checked).toBe(TICKS);
-      expect(end.lives).toBe(1000);
-      expect(counts.stoppedX + counts.stoppedY).toBeGreaterThan(10);
+      // Guards: it moved, and died on walls, some of them on a tick it turned.
+      expect(counts.moved).toBeGreaterThan(TICKS / 10);
+      expect(wallDeaths).toBeGreaterThan(3);
+      expect(turnedDeaths).toBeGreaterThan(0);
     },
     SLOW,
   );
@@ -502,27 +602,47 @@ function plain(s: GameState) {
   };
 }
 
-describe("3D-12 Interim behaviour: until WP 07, deadly walls block like walls", () => {
+describe("2.6 Skill level / 3D-3: deadly walls change nothing until the Vermazer first touches a wall", () => {
   it.each(PAIRS)(
-    "%s and %s play the same game from the same seed and input",
+    "%s and %s play the same game up to the first touch, which kills only at the second, where it stood",
     (off, on) => {
-      let moved = 0;
-      for (const seed of [1, 2]) {
+      let touched = 0;
+      let survived = 0;
+      for (const seed of [1, 2, 3]) {
         let a: GameState = { ...createGame(seed, `${off}5`), lives: 1000 };
         let b: GameState = { ...createGame(seed, `${on}5`), lives: 1000 };
         for (const [i, keys] of inputLog(seed + 200, TICKS).entries()) {
-          const before = a.vermazer;
+          const at = `seed ${seed}, tick ${i + 1}`;
+          const before = b;
+          const touch =
+            before.respawn === 0 &&
+            touchesWall(before.maze, before.vermazer, keys);
           a = step(a, keys);
           b = step(b, keys);
-          if (a.vermazer.x !== before.x || a.vermazer.y !== before.y) moved++;
+          if (touch) {
+            touched++;
+            // At the letter with deadly walls the Vermazer dies where it stood, turned as the
+            // other letter's Vermazer did (unless a shot already took it out of play, 2.4).
+            expect(where(b.vermazer), `${at}: dies where it stood`).toEqual(
+              where(before.vermazer),
+            );
+            expect(b.vermazer.heading, at).toBe(a.vermazer.heading);
+            expect(b.lives, at).toBe(before.lives - 1);
+            expect(b.respawn, at).toBeGreaterThan(0);
+            // Without deadly walls the Vermazer stops flush or slides, and stays in play unless
+            // something else killed it on that tick.
+            if (a.respawn === 0) survived++;
+            break;
+          }
           if (JSON.stringify(plain(b)) !== JSON.stringify(plain(a))) {
-            expect(plain(b), `seed ${seed}, tick ${i + 1}`).toEqual(plain(a));
+            expect(plain(b), at).toEqual(plain(a));
           }
           if (a.cleared || a.gameOver) break;
         }
       }
-      // Guard: the Vermazer got about, so it met walls (the generated maze is mostly walls).
-      expect(moved).toBeGreaterThan(TICKS / 2);
+      // Guard: the Vermazer touched a wall in these games, and survived it at the first letter.
+      expect(touched).toBeGreaterThan(0);
+      expect(survived).toBeGreaterThan(0);
     },
     SLOW,
   );

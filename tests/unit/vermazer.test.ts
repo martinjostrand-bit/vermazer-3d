@@ -91,12 +91,11 @@ const newGame = createGame(1);
 
 // The Vermazer alone in `maze`, at `at` facing `heading`: no nests or Mazerats, which would
 // kill it (WP 11).
-function place(maze: Grid, at: Point, heading = 0, skill = "A1"): GameState {
-  const game = skill === "A1" ? newGame : createGame(1, skill);
+function place(maze: Grid, at: Point, heading = 0): GameState {
   return {
-    ...game,
+    ...newGame,
     maze,
-    vermazer: { ...game.vermazer, x: at.x, y: at.y, heading },
+    vermazer: { ...newGame.vermazer, x: at.x, y: at.y, heading },
     nests: [],
     mazerats: [],
   };
@@ -756,52 +755,6 @@ describe("3D-3 Position and heading: the grid position", () => {
       x: centre.x + 1,
       y: centre.y,
     });
-  });
-});
-
-describe("3D-12 Interim behaviour: until WP 07, deadly walls block like walls", () => {
-  it.each(["M1", "R5", "Z9"])(
-    "at %s, a Vermazer pushing into a wall stops flush and stays in play",
-    (skill) => {
-      const maze = wallColumn(151, 151, 90);
-      const start = place(maze, { x: 85.9, y: 75 }, 0, skill);
-      expect(start.skill).toBe(skill);
-      let state = start;
-      for (let tick = 0; tick < 20; tick++) {
-        state = step(
-          state,
-          keys({ forward: 1, strafe: tick % 2 === 0 ? 0 : 1 }),
-        );
-        expect(state.vermazer.x).toBe(86);
-        expect(state.respawn).toBe(0);
-        expect(state.lives).toBe(start.lives);
-      }
-    },
-  );
-
-  it("moves the same at M as at A, wall for wall", () => {
-    const maze = openExcept(64, 48, [
-      { x: 30, y: 20 },
-      { x: 26, y: 24 },
-      { x: 20, y: 30 },
-    ]);
-    let a = place(maze, { x: 22, y: 22 }, 10);
-    let m = place(maze, { x: 22, y: 22 }, 10, "M5");
-    for (let tick = 0; tick < 120; tick++) {
-      const input = keys({
-        forward: 1,
-        strafe: tick % 40 < 20 ? 1 : -1,
-        turn: 3,
-        fast: tick % 3 === 0,
-      });
-      a = step(a, input);
-      m = step(m, input);
-      expect(m.vermazer).toEqual(a.vermazer);
-      expect(m.lives).toBe(a.lives);
-    }
-    // Guard: it moved about, into the walls of the corner gap.
-    expect(a.vermazer.x).not.toBe(22);
-    expectHeading(a, 10);
   });
 });
 
