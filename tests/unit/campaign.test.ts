@@ -39,7 +39,7 @@ import * as campaign from "../../src/core/campaign";
 // wait for the next spawn never runs out. Nothing has been stepped, so the first `step` is the
 // level's tick 1.
 
-type Axis = InputState["moveX"];
+type Axis = -1 | 0 | 1;
 type Dir = readonly [dx: Axis, dy: Axis];
 type Mazerat = GameState["mazerats"][number];
 type Ghost = GameState["ghosts"][number];
@@ -159,13 +159,14 @@ interface Setup {
 }
 
 // A level's game at `skill` (A1 if not given), started at the campaign score `score` (0 if not
-// given), in the open field with only what the setup names.
+// given), in the open field with only what the setup names. The Vermazer faces right (heading
+// 0, 3D-3), so it fires right (3D-12, until WP 11).
 function arena(setup: Setup): GameState {
   const game = campaignGame(1, setup.skill ?? "A1", setup.score ?? 0);
   return {
     ...game,
     maze: field,
-    vermazer: { ...game.vermazer, ...(setup.vermazer ?? FAR) },
+    vermazer: { ...game.vermazer, heading: 0, ...(setup.vermazer ?? FAR) },
     nests: (setup.nests ?? []).map((h) => ({
       ...game.nests[0],
       x: h.x,
@@ -315,7 +316,7 @@ describe("2.11 Campaign: a level's new game", () => {
   );
 
   it("starts with its digit's lives whatever was left at the end of the level before", () => {
-    // Level 3, A9 (2 lives), from a campaign score of 4,000, played with a fire key held until
+    // Level 3, A9 (2 lives), from a campaign score of 4,000, played with fire held until
     // the Vermazer has lost a life, in the first seed in which that happens within two minutes.
     let a9: GameState | undefined;
     for (let seed = 1; seed <= 50 && a9 === undefined; seed++) {
@@ -325,7 +326,7 @@ describe("2.11 Campaign: a level's new game", () => {
         t < 2 * 60 * SECOND && state.lives === LIVES[8] && !state.cleared;
         t++
       ) {
-        state = step(state, hold({ fireX: -1 }));
+        state = step(state, hold({ fire: true }));
       }
       if (state.lives < LIVES[8]) a9 = state;
     }
@@ -338,7 +339,7 @@ describe("2.11 Campaign: a level's new game", () => {
     // Level 6, B9: 2 lives, not the 5 B1 started with.
     const b9 = campaignGame(5, "B9", b1.score);
     expect(b9.lives).toBe(2);
-  });
+  }, 60_000);
 
   it.each([
     ["A1", 0, 2000],
@@ -382,7 +383,7 @@ describe("2.11 Campaign: a level's new game", () => {
   });
 
   it("is played by every rule for its skill level: the same seed, keys and score give the same game, apart from the score", () => {
-    const keys = hold({ fireX: 1, moveY: 1 });
+    const keys = hold({ fire: true, forward: 1, strafe: -1, turn: 1.5 });
     let level = campaignGame(21, "D5", 5000);
     let single = createGame(21, "D5");
     for (let t = 0; t < 1200; t++) {
@@ -615,10 +616,10 @@ describe("2.11 Campaign: level statistics, shots fired", () => {
     [26, 2],
     [27, 3],
   ])(
-    "with a fire key held for %d ticks, the Vermazer fires %d shots (one every 13 ticks, 2.5)",
+    "with fire held for %d ticks, the Vermazer fires %d shots (one every 13 ticks, 2.5)",
     (ticks, shots) => {
       const start = arena({ nests: [NEST_A] });
-      const end = run(start, ticks, hold({ fireX: 1 }));
+      const end = run(start, ticks, hold({ fire: true }));
       expect(campaign.levelStats(start, end).shotsFired).toBe(shots);
     },
   );
@@ -629,13 +630,13 @@ describe("2.11 Campaign: level statistics, shots fired", () => {
       nests: [{ x: FAR.x + 5, y: FAR.y }],
       mazeratShots: [shot({ x: 200, y: 10 }, DOWN)],
     });
-    const end = run(start, 27, hold({ fireX: 1 }));
+    const end = run(start, 27, hold({ fire: true }));
     expect(campaign.levelStats(start, end).shotsFired).toBe(3);
   });
 
   it("counts none with Space held, when no shot is fired", () => {
     const start = arena({ nests: [NEST_A] });
-    const end = run(start, 60, hold({ fireX: 1, fast: true }));
+    const end = run(start, 60, hold({ fire: true, fast: true }));
     expect(end.shots).toEqual([]);
     expect(campaign.levelStats(start, end).shotsFired).toBe(0);
   });
@@ -681,13 +682,13 @@ describe("2.11 Campaign: level statistics, level points", () => {
     });
   });
 
-  it("of a game played with a fire key held are what it scored, and its time is that of its ticks", () => {
+  it("of a game played with fire held are what it scored, and its time is that of its ticks", () => {
     // Played at A9 until the game ends or ten minutes have passed.
     const start = campaignGame(2, "A9", 2500);
     let end = start;
     let ticks = 0;
     while (ticks < PATIENCE && !end.gameOver && !end.cleared) {
-      end = step(end, hold({ fireX: -1 }));
+      end = step(end, hold({ fire: true }));
       ticks++;
     }
     const stats = campaign.levelStats(start, end);

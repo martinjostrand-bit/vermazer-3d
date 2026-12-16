@@ -31,7 +31,7 @@ import {
 // first tick (2.7), so every game here keeps at least one nest. The nests here never spawn:
 // their wait for the next spawn (`Nest.wait`, WP 09) never runs out, so nothing else happens.
 
-type Axis = InputState["moveX"];
+type Axis = -1 | 0 | 1;
 type Nest = GameState["nests"][number];
 type Shot = GameState["shots"][number];
 
@@ -51,13 +51,13 @@ const field = createGrid(8 * BLOCK_W, 8 * BLOCK_H, () => "open");
 const P = { x: 30, y: 30 };
 const H = { x: 100, y: 70 };
 
-// Inputs that would move and fire the Vermazer in play.
+// Inputs that would move, turn and fire the Vermazer in play (3D-3).
 const INPUTS: readonly InputState[] = [
   NO_INPUT,
-  { ...NO_INPUT, moveX: 1, fireX: 1 },
-  { ...NO_INPUT, moveY: -1, fireX: -1, fireY: -1 },
-  { ...NO_INPUT, moveX: -1, moveY: 1, fast: true },
-  { ...NO_INPUT, fireY: 1 },
+  { ...NO_INPUT, forward: 1, fire: true },
+  { ...NO_INPUT, strafe: -1, turn: 45, fire: true },
+  { ...NO_INPUT, forward: -1, strafe: 1, turn: -10.5, fast: true },
+  { ...NO_INPUT, turn: 90, fire: true },
 ];
 
 function input(tick: number): InputState {

@@ -20,14 +20,14 @@ import {
 // straight step (horizontal heading up, vertical heading down) was blocked, so it is where it
 // was with that step's direction reversed, or its second was, so it is at the first step's
 // position with the other direction reversed. Otherwise it is new, just outside the Vermazer's
-// footprint in its direction (2.10). No shot bounces more than 8 times. A Mazerat's shot
+// footprint at its grid position in its direction (2.10, 3D-3, 3D-12). No shot bounces more than 8 times. A Mazerat's shot
 // (`state.mazeratShots`) either stepped on along its direction or stayed put, as the cycle
 // says, or is new, just outside a Mazerat's footprint in the Mazerat's direction or one-eighth of
 // a turn from it (2.4, 6.2, v0.25): it never bounces. No cell covered by a shot is a wall
 // (6.2). At letters without bouncing, no shot bounces. The same seed and input log give the
 // same game.
 
-type Axis = InputState["moveX"];
+type Axis = -1 | 0 | 1;
 type Dir = readonly [dx: Axis, dy: Axis];
 
 const VERMAZER = 4;
@@ -46,8 +46,6 @@ const DOWN: Dir = [0, 1];
 const DOWN_LEFT: Dir = [-1, 1];
 const LEFT: Dir = [-1, 0];
 const UP_LEFT: Dir = [-1, -1];
-const DIAGONALS: readonly Dir[] = [UP_RIGHT, DOWN_RIGHT, DOWN_LEFT, UP_LEFT];
-const STRAIGHTS: readonly Dir[] = [UP, RIGHT, DOWN, LEFT];
 const AXES: Axis[] = [-1, 0, 1];
 
 function mod(n: number, size: number): number {
@@ -56,6 +54,14 @@ function mod(n: number, size: number): number {
 
 function wrapped(maze: Grid, p: Point): Point {
   return { x: mod(p.x, maze.width), y: mod(p.y, maze.height) };
+}
+
+// Spec 3D-3: the Vermazer's grid position, from which its shots appear (3D-12, until WP 06).
+function gridAt(state: GameState): Point {
+  return wrapped(state.maze, {
+    x: Math.round(state.vermazer.x),
+    y: Math.round(state.vermazer.y),
+  });
 }
 
 function plus(p: Point, [dx, dy]: Dir): Point {
@@ -180,14 +186,19 @@ function inputLog(seed: number, ticks: number): InputState[] {
   let keys = NO_INPUT;
   for (let t = 0; t < ticks; t++) {
     if (t % 20 === 0) {
-      const fire = draw(4) === 0 ? STRAIGHTS[draw(4)] : DIAGONALS[draw(4)];
       keys = {
-        moveX: AXES[draw(3)],
-        moveY: AXES[draw(3)],
+        ...NO_INPUT,
+        forward: AXES[draw(3)],
+        strafe: AXES[draw(3)],
         fast: draw(8) === 0,
-        fireX: fire[0],
-        fireY: fire[1],
+        fire: true,
       };
+      // Spec 3D-3: a turn of a multiple of 45 degrees on the first tick, three times in four an
+      // odd one, so that the heading is a multiple of 45 and often diagonal (the start and
+      // respawn headings are multiples of 90).
+      const turn = draw(4) === 0 ? draw(4) * 90 : draw(4) * 90 + 45;
+      log.push({ ...keys, turn });
+      continue;
     }
     log.push(keys);
   }
@@ -268,7 +279,7 @@ function check(
     if (count === undefined) {
       age = 0;
       if (
-        at(wrapped(maze, spawnNext(after.vermazer, VERMAZER, VERMAZER, d)), a)
+        at(wrapped(maze, spawnNext(gridAt(after), VERMAZER, VERMAZER, d)), a)
       ) {
         count = 0;
         if (diagonal(d)) watch.diagonalShots++;

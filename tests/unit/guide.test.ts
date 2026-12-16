@@ -5,7 +5,6 @@ import {
   NO_INPUT,
   step,
   type GameState,
-  type InputState,
 } from "../../src/core/state";
 import {
   BLOCK_H,
@@ -52,7 +51,7 @@ import * as guide from "../../src/core/guide";
 //
 // The block grid is the generated maze's: see tests/guide-maze.ts.
 
-type Axis = InputState["moveX"];
+type Axis = -1 | 0 | 1;
 
 const NEVER = Number.MAX_SAFE_INTEGER; // a nest's wait that never runs out
 
@@ -60,8 +59,8 @@ function sorted(sides: readonly string[]): string[] {
   return [...sides].sort();
 }
 
-// A game at `skill` in `maze`, with the Vermazer at `at`, in play and with no step under way,
-// nests that never spawn at `nests`, and nothing else.
+// A game at `skill` in `maze`, with the Vermazer at `at` facing right (3D-3), in play, nests
+// that never spawn at `nests`, and nothing else.
 function game(
   maze: Grid,
   at: Point,
@@ -72,7 +71,7 @@ function game(
   return {
     ...base,
     maze,
-    vermazer: { x: at.x, y: at.y, wait: 0 },
+    vermazer: { ...base.vermazer, x: at.x, y: at.y, heading: 0 },
     nests: nests.map((p) => ({ x: p.x, y: p.y, hits: 0, wait: NEVER })),
     mazerats: [],
     ghosts: [],
@@ -641,9 +640,9 @@ describe("3D-7 Maze guide: a pure function", () => {
     let a = state;
     let b = structuredClone(state);
     for (let k = 0; k < 30; k++) {
-      a = step(a, { ...NO_INPUT, moveX: 1 });
+      a = step(a, { ...NO_INPUT, forward: 1, turn: 2 });
       guide.mazeGuide(a);
-      b = step(b, { ...NO_INPUT, moveX: 1 });
+      b = step(b, { ...NO_INPUT, forward: 1, turn: 2 });
     }
     expect(a).toEqual(b);
   });
@@ -669,9 +668,16 @@ describe("3D-7 Maze guide: the guide moves on once the Vermazer has left the gui
   );
   const start = game(maze, startIn(room(2, 5)), [nestIn(room(6, 5))]);
 
+  // The Vermazer walks d, on whole cells: facing d with fast held it moves 1/2 cell a tick
+  // (3D-3), and after each tick it is put one whole cell on. So its room is the same whether it
+  // is found from its position or its grid position (3D-7).
   function walk(dx: Axis, dy: Axis, until: (rm: Room) => boolean) {
     const seen: { room: string; guide: string | undefined }[] = [];
-    let state = start;
+    const heading = dx > 0 ? 0 : dx < 0 ? 180 : dy > 0 ? 90 : 270;
+    let state: GameState = {
+      ...start,
+      vermazer: { ...start.vermazer, heading },
+    };
     for (let k = 0; k < 600; k++) {
       const v = state.vermazer;
       const rm = roomOfCell({ x: v.x + 2, y: v.y + 2 });
@@ -681,8 +687,16 @@ describe("3D-7 Maze guide: the guide moves on once the Vermazer has left the gui
         guide: g === undefined ? undefined : `${g.room} ${g.exit}`,
       });
       if (until(rm)) return seen;
-      state = step(state, { ...NO_INPUT, moveX: dx, moveY: dy });
+      const before = state.vermazer;
+      state = step(state, { ...NO_INPUT, forward: 1, fast: true });
       expect(state.respawn, "the Vermazer stays in play").toBe(0);
+      const after = state.vermazer;
+      expect(after.x, "half a cell on").toBeCloseTo(before.x + dx / 2, 9);
+      expect(after.y, "half a cell on").toBeCloseTo(before.y + dy / 2, 9);
+      state = {
+        ...state,
+        vermazer: { ...after, x: before.x + dx, y: before.y + dy },
+      };
     }
     throw new Error("the Vermazer did not get there");
   }

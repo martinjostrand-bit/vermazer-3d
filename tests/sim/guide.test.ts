@@ -6,7 +6,6 @@ import {
   NO_INPUT,
   step,
   type GameState,
-  type InputState,
 } from "../../src/core/state";
 import {
   COLS,
@@ -28,6 +27,7 @@ import {
 } from "../guide-maze";
 // Namespace import, so that a missing export fails these tests one by one.
 import * as guide from "../../src/core/guide";
+import { keysFor } from "../aim";
 
 // Spec 2.10 (Rooms), 3.3, 6.2 and 9.1 WP 25: over many seeds and positions, the 6.2 guide
 // invariant holds: whenever a maze guide is found, the guide room has 3 or 4 open sides, its exit
@@ -38,7 +38,7 @@ import * as guide from "../../src/core/guide";
 // worked out here from the maze cells: the target, the path, the guide room and when there is
 // none.
 
-type Axis = InputState["moveX"];
+type Axis = -1 | 0 | 1;
 
 function draw(rng: Rng, n: number): [number, Rng] {
   const [f, next] = nextFloat(rng);
@@ -57,6 +57,14 @@ function fits(maze: Grid, p: Point): boolean {
 // The room of the cell 2 right and 2 down from a position (3.3).
 function roomAt(p: Point): Room {
   return roomOfCell({ x: p.x + 2, y: p.y + 2 });
+}
+
+// Spec 3D-3: whether the cell 2 right and 2 down from the Vermazer's exact position, rounded
+// down, is in the same room as that from its grid position (round(x), round(y)).
+function sameRoomAsGrid(p: Point): boolean {
+  const exact = roomAt({ x: Math.floor(p.x), y: Math.floor(p.y) });
+  const grid = roomAt({ x: Math.round(p.x), y: Math.round(p.y) });
+  return key(exact) === key(grid);
 }
 
 // The joins of a maze, and the number of joins to each room from a room, kept once worked out.
@@ -106,7 +114,11 @@ function checkGuide(state: GameState, rooms: Rooms, what: string): boolean {
     expect(g, `${what}: no guide`).toBeUndefined();
     return false;
   }
-  const from = roomAt(state.vermazer);
+  // Spec 3D-3 and 3D-7: the room of the Vermazer's grid position.
+  const from = roomAt({
+    x: Math.round(state.vermazer.x),
+    y: Math.round(state.vermazer.y),
+  });
   const distances = state.nests.map(
     (n) => rooms.from(roomAt(n)).get(key(from)) as number,
   );
@@ -278,14 +290,11 @@ describe("6.2 Invariants: the maze guide", () => {
           [d, rng] = draw(rng, 8);
           dir = dirs[d];
         }
-        const input: InputState = {
-          ...NO_INPUT,
-          moveX: dir[0],
-          moveY: dir[1],
-          fireX: dir[1],
-          fireY: dir[0],
-        };
+        const input = keysFor(state.vermazer.heading, dir, [dir[1], dir[0]]);
         state = step(state, tick % 300 < 200 ? input : NO_INPUT);
+        // Spec 3D-7: the guide uses the room of the grid position (WP 06). Until then, the
+        // ticks on which the Vermazer's exact position is in another room are not checked.
+        if (!sameRoomAsGrid(state.vermazer)) continue;
         if (checkGuide(state, rooms, `seed ${seed} ${skill} tick ${tick}`)) {
           guides++;
         }

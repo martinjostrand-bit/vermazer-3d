@@ -39,8 +39,14 @@ import { playOn as step } from "../play-on";
 // Mazerats are copies of one that has just appeared, as in the WP 10 tests, so a copy takes its
 // first step on the next tick. Nests are copies of a new game's nest whose wait for the next
 // spawn (`Nest.wait`, WP 09) never runs out, unless a test gives it one.
+//
+// Spec 3D-3 and 3D-12 (WP 05): the Vermazer moves 1/3 cell per tick by forward, strafe and turn,
+// and until WP 11 fires the shot of 2.5 nearest its heading. In the tests' arenas it faces right
+// (heading 0). The ghosts measure their distances and the direction to it from its grid
+// position (round(x), round(y)), and until WP 06 overlapping it is judged by its footprint
+// there.
 
-type Axis = InputState["moveX"];
+type Axis = -1 | 0 | 1;
 type Dir = readonly [dx: Axis, dy: Axis];
 type Mazerat = GameState["mazerats"][number];
 type Ghost = GameState["ghosts"][number];
@@ -322,13 +328,14 @@ interface Setup {
 }
 
 // A game at `skill` (D1 if not given) in `maze` (the field if not given) with only what the
-// setup names. Nothing has been stepped yet, so the level's first `step` is its tick 1.
+// setup names. Nothing has been stepped yet, so the level's first `step` is its tick 1. The
+// Vermazer faces right.
 function arena(setup: Setup): GameState {
   const game = createGame(1, setup.skill ?? "D1");
   return {
     ...game,
     maze: setup.maze ?? field,
-    vermazer: { ...game.vermazer, ...(setup.vermazer ?? FAR) },
+    vermazer: { ...game.vermazer, heading: 0, ...(setup.vermazer ?? FAR) },
     nests: (setup.nests ?? []).map((h) => ({
       ...game.nests[0],
       x: h.x,
@@ -1557,7 +1564,7 @@ describe("2.4 Ghosts / 2.2 Vermazer: a ghost blocked by the Vermazer on a diagon
 
   it("a Vermazer killed by a burst does not fire on that tick", () => {
     const c = BURST.F;
-    const fire = hold({ fireX: 1 });
+    const fire = hold({ fire: true });
     const bursts = step(
       arena({
         skill: "F1",
@@ -1618,16 +1625,20 @@ describe("2.4 Ghosts / 2.2 Vermazer: touching a ghost does not kill, and ghosts 
   const PL = { x: 100, y: 100 };
 
   it("the Vermazer moves onto a ghost and lives", () => {
+    // From PL.x + 0.4 (its grid position PL) it moves right 1/3 cell, to its grid position
+    // PL.x + 1, onto the ghost (3D-3; 3D-12: until WP 06, by its footprint there).
     let state = arena({
-      vermazer: PL,
+      vermazer: { x: PL.x + 0.4, y: PL.y },
       nests: [{ x: 250, y: 250 }],
       ghosts: [ghost({ x: 104, y: 101 }, LEFT, { fresh: true })],
     });
-    state = run(state, 2, hold({ moveX: 1 }));
-    expect(state.vermazer.x).toBe(PL.x + 1);
-    expect(
-      overlaps(field, vermazerBox(state.vermazer), ghostBox(state.ghosts[0])),
-    ).toBe(true);
+    state = run(state, 1, hold({ forward: 1 }));
+    expect(state.vermazer.x).toBeCloseTo(PL.x + 0.4 + 1 / 3, 9);
+    const grid = { x: Math.round(state.vermazer.x), y: state.vermazer.y };
+    expect(grid).toEqual({ x: PL.x + 1, y: PL.y });
+    expect(overlaps(field, vermazerBox(grid), ghostBox(state.ghosts[0]))).toBe(
+      true,
+    );
     expect(state.respawn).toBe(0);
     expect(state.lives).toBe(arena({}).lives);
   });
@@ -1674,16 +1685,18 @@ describe("2.4 Ghosts / 2.2 Vermazer: touching a ghost does not kill, and ghosts 
 });
 
 describe("2.4 Ghosts / 4.3: ghosts step after the Vermazer moves, in the order they appeared", () => {
-  it("a ghost aims at where the Vermazer is after this tick's move", () => {
-    // Before the move dy = 1 (Y = 0, 1.3: down-right); after the Vermazer steps down, dy = 2
-    // (Y = 1, 1.2: right).
+  it("a ghost aims at where the Vermazer is after this tick's move, from its grid position", () => {
+    // Before the move the Vermazer is at y = 100.4, its grid position 100: dy = 1 (Y = 0, 1.3:
+    // down-right). It turns down and moves 1/3 cell, to y = 100.4 + 1/3, its grid position 101
+    // (3D-3): dy = 2 (Y = 1, 1.2: right).
     const at = { x: 60, y: 99 };
     const state = arena({
-      vermazer: { x: 100, y: 100 },
+      vermazer: { x: 100, y: 100.4 },
       ghosts: [ghost(at, LEFT)],
     });
-    const after = step(state, hold({ moveY: 1 }));
-    expect(after.vermazer.y).toBe(101);
+    const after = step(state, hold({ turn: 90, forward: 1 }));
+    expect(after.vermazer.y).toBeCloseTo(100.4 + 1 / 3, 9);
+    expect(Math.round(after.vermazer.x)).toBe(100);
     expect(look(after.ghosts[0])).toEqual(
       expected(plus(at, RIGHT), RIGHT, false),
     );
@@ -2107,10 +2120,15 @@ describe("2.2 Vermazer / 2.4 Ghosts: ghosts make a respawn spot unsafe; the resp
 
   it("a Vermazer who comes back on a tick does not move on it, and may fire on it", () => {
     const ghosts = [ghost({ x: 30, y: 60 }, UP, { fresh: true })];
-    const moved = step(dying(ghosts), hold({ moveX: 1, moveY: 1 }));
+    const moved = step(
+      dying(ghosts),
+      hold({ forward: 1, strafe: 1, turn: 30 }),
+    );
     expect(moved.respawn).toBe(0);
     expect(where(moved.vermazer)).toEqual(SPOT);
-    const fired = step(dying(ghosts), hold({ fireX: 1 }));
+    // It came back facing right (heading 0: the first open side of a room in the open maze,
+    // 3D-3, and the way it faced when it died), so it fires right.
+    const fired = step(dying(ghosts), hold({ fire: true }));
     expect(fired.respawn).toBe(0);
     // Spec 3 (WP 21): only the shot's place and direction; the game state may also keep the
     // view-only number of the shot in its game.

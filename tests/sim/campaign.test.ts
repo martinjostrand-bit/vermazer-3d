@@ -23,7 +23,7 @@ import * as campaign from "../../src/core/campaign";
 // of 2.11. Within each level, as in every game (6.2): the score never goes down, the bonus is
 // added at most once, and no tick runs after the game is won or over.
 
-type Axis = InputState["moveX"];
+type Axis = -1 | 0 | 1;
 
 // Spec 2.6, the digit table: lives for digits 1 to 9.
 const LIVES = [5, 5, 5, 5, 5, 4, 4, 3, 2];
@@ -50,21 +50,22 @@ function drawer(seed: number): (n: number) => number {
   };
 }
 
-// A fixed input log: random movement, Space and fire keys every 5 to 40 ticks.
+// A fixed input log: random movement, turns, Space and fire every 5 to 40 ticks (3D-3).
 function inputLog(seed: number, ticks: number): InputState[] {
   const draw = drawer(seed);
   const log: InputState[] = [];
   while (log.length < ticks) {
     const keys: InputState = {
       ...NO_INPUT,
-      moveX: AXES[draw(3)],
-      moveY: AXES[draw(3)],
-      fireX: AXES[draw(3)],
-      fireY: AXES[draw(3)],
+      forward: AXES[draw(3)],
+      strafe: AXES[draw(3)],
+      fire: draw(9) > 0,
       fast: draw(4) === 0,
     };
+    // Spec 3D-3: a turn of a multiple of 22.5 degrees, on the last tick of the spell.
+    const turn = (draw(17) - 8) * 22.5;
     for (let i = 5 + draw(36); i > 0 && log.length < ticks; i--) {
-      log.push(keys);
+      log.push(i === 1 ? { ...keys, turn } : keys);
     }
   }
   return log;

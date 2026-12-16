@@ -9,6 +9,8 @@ import {
 } from "../../src/core/state";
 // Spec 2.7 (WP 13): these tests go on after a level is cleared; see play-on.ts.
 import { playOn as step } from "../play-on";
+// Spec 3D-12 (until WP 11): the Vermazer fires the shot of 2.5 nearest its heading.
+import { aim, headingOf } from "../aim";
 
 // Spec 2.2, 2.4, 2.5, 2.6, 2.10, 4.3 and 9.1 WP 16: bouncing diagonal shots.
 //
@@ -38,8 +40,12 @@ import { playOn as step } from "../play-on";
 //
 // The games have no nests, Mazerats or ghosts unless a test says so, so nothing else draws from
 // the PRNG.
+//
+// Spec 3D-3 and 3D-12 (WP 05): until WP 11 the Vermazer fires the shot of 2.5 in the one of
+// the 8 directions nearest its heading, from its grid position, so "firing d" here is turning
+// to face d and holding fire on the same tick (`aim`, tests/aim.ts).
 
-type Axis = InputState["moveX"];
+type Axis = -1 | 0 | 1;
 type Dir = readonly [dx: Axis, dy: Axis];
 type Mazerat = GameState["mazerats"][number];
 type Shot = GameState["shots"][number];
@@ -110,8 +116,14 @@ function opposite([dx, dy]: Dir): Dir {
   return [(0 - dx) as Axis, (0 - dy) as Axis];
 }
 
-function fire([fireX, fireY]: Dir, keys: Partial<InputState> = {}): InputState {
-  return { ...NO_INPUT, fireX, fireY, ...keys };
+// Spec 3D-12 (until WP 11): one tick's input that turns the Vermazer in `state` to face d
+// and fires, so that the shot of 2.5 goes d.
+function fire(
+  state: GameState,
+  d: Dir,
+  keys: Partial<InputState> = {},
+): InputState {
+  return aim(state, d, keys);
 }
 
 // An open grid, walls at the given cells.
@@ -343,7 +355,7 @@ interface Watched {
   readonly ended: boolean;
 }
 
-// Holds the fire keys d on the first tick, then nothing (or `keys(tick)` from the second tick
+// Turns to d and fires on the first tick (3D-12, until WP 11), then nothing (or `keys(tick)` from the second tick
 // on), and follows the one shot fired until it is gone or `limit` ticks have passed.
 // `change`, if given, may change the state after a tick. On the ticks between its steps the
 // shot must be where it was, going the same way (2.5, v0.25).
@@ -361,7 +373,7 @@ function watch(
   const path: Flying[] = [];
   let s = state;
   for (let tick = 1; tick <= limit; tick++) {
-    s = step(s, tick === 1 ? fire(d) : (options.keys?.(tick) ?? NO_INPUT));
+    s = step(s, tick === 1 ? fire(s, d) : (options.keys?.(tick) ?? NO_INPUT));
     if (options.change) s = options.change(s, tick);
     states.push(s);
     expect(s.shots.length, `tick ${tick}`).toBeLessThanOrEqual(1);
@@ -664,7 +676,7 @@ describe("2.5 Bullets: a bouncing shot bounces exactly its drawn N times, then s
         vermazer: IN_CORRIDOR,
         rng: rngFor(n),
       });
-      const fired = step(start, fire(DOWN_RIGHT));
+      const fired = step(start, fire(start, DOWN_RIGHT));
       // A copy of the state partway through the flight flies on the same.
       let a = fired;
       for (let t = 0; t < 4; t++) a = step(a, NO_INPUT);
@@ -768,13 +780,13 @@ describe("2.2 Vermazer / 2.5 Bullets: a bounced shot kills the Vermazer", () => 
         const begin = arena({ maze, vermazer: P, rng: rngFor(MOST) });
         // The shot bounces on two steps and is back next to the Vermazer after 2K + 2 steps, and
         // enters its footprint on the next. On the tick of that step (2.5, v0.25) the Vermazer
-        // holds a movement key and a fire key.
+        // holds forward, a turn and fire (3D-3).
         const hit = ticksFor(2 * K + 3);
         const { states } = watch(begin, d, {
           limit: hit + 2,
           keys: (tick) =>
             tick === hit
-              ? { ...NO_INPUT, moveX: 1, moveY: 0, fireX: 0, fireY: 1 }
+              ? { ...NO_INPUT, forward: 1, turn: 90, fire: true }
               : NO_INPUT,
         });
         for (let t = 1; t < hit; t++) {
@@ -785,8 +797,9 @@ describe("2.2 Vermazer / 2.5 Bullets: a bounced shot kills the Vermazer", () => 
         const after = states[hit - 1];
         expect(after.lives, name).toBe(begin.lives - 1);
         expect(after.respawn, name).toBeGreaterThan(0);
-        // Out of play at once: it neither moves nor fires on that tick (2.4).
+        // Out of play at once: it neither moves, turns (3D-3) nor fires on that tick (2.4).
         expect(where(after.vermazer), name).toEqual(P);
+        expect(after.vermazer.heading, name).toBe(headingOf(d));
         expect(after.shots, name).toEqual([]);
       }
     },
@@ -927,7 +940,7 @@ describe("2.5 Bullets / 4.3: the bounce draw", () => {
       const bouncing = BOUNCING.includes(skill[0]);
       for (const [name, d] of EIGHT) {
         const begin = arena({ maze: field, vermazer: P, skill });
-        const after = step(begin, fire(d));
+        const after = step(begin, fire(begin, d));
         expect(after.shots.map(look), name).toEqual([
           { ...spawnFor(P, d), dir: d },
         ]);
@@ -943,21 +956,21 @@ describe("2.5 Bullets / 4.3: the bounce draw", () => {
     for (const [name, d] of DIAGONALS) {
       const begin = arena({ maze: field, vermazer: P });
       // Space held.
-      const fast = step(begin, fire(d, { fast: true }));
+      const fast = step(begin, fire(begin, d, { fast: true }));
       expect(fast.shots, name).toEqual([]);
       expect(drawsUsed(begin.rng, fast.rng), name).toBe(0);
       // Holding the key on, while the last shot reloads.
-      let s = step(begin, fire(d));
+      let s = step(begin, fire(begin, d));
       const fired = s.rng;
       for (let t = 0; t < 5; t++) {
-        s = step(s, fire(d));
+        s = step(s, fire(s, d));
         expect(s.shots, name).toHaveLength(1);
         expect(s.rng, name).toEqual(fired);
       }
       // The start position covers a wall.
       const spot = spawnFor(P, d);
       const walled = arena({ maze: grid(240, 240, [spot]), vermazer: P });
-      const blocked = step(walled, fire(d));
+      const blocked = step(walled, fire(walled, d));
       expect(blocked.shots, name).toEqual([]);
       expect(drawsUsed(walled.rng, blocked.rng), name).toBe(0);
     }
@@ -971,7 +984,7 @@ describe("2.5 Bullets / 4.3: the bounce draw", () => {
     let shotsFired = 0;
     for (let t = 0; t < 60; t++) {
       const before = s;
-      s = step(s, fire(UP_LEFT));
+      s = step(s, fire(s, UP_LEFT));
       const fresh = s.shots.filter(
         (x) => x.x === spawnFor(P, UP_LEFT).x && x.y === spawnFor(P, UP_LEFT).y,
       ).length;
@@ -1031,7 +1044,7 @@ describe("2.6 Skill level: bouncing changes only the Vermazer's diagonal shots",
           skill: `${on}1`,
         });
         for (let t = 1; t <= 40; t++) {
-          const keys = t <= 20 ? fire(d) : NO_INPUT;
+          const keys = t <= 20 ? fire(a, d) : NO_INPUT;
           a = step(a, keys);
           b = step(b, keys);
           expect(plain(b), `${name}, tick ${t}`).toEqual(plain(a));

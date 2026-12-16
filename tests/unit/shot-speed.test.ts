@@ -9,6 +9,7 @@ import {
 } from "../../src/core/state";
 // Spec 2.7 (WP 13): these tests go on after a level is cleared; see play-on.ts.
 import { playOn as step } from "../play-on";
+import { headingOf } from "../aim";
 
 // Spec 2.4, 2.5, 4.3 and 9.1 WP 16c: shots move at 36 cells/s, as in the original.
 //
@@ -31,7 +32,7 @@ import { playOn as step } from "../play-on";
 // on the tick before: its first step is on the next tick. Where the drawn shot slides is
 // checked in tests/unit/motion.test.ts and tests/unit/shot-steps.test.ts.
 
-type Axis = InputState["moveX"];
+type Axis = -1 | 0 | 1;
 type Dir = readonly [dx: Axis, dy: Axis];
 type Shot = GameState["shots"][number];
 type Mazerat = GameState["mazerats"][number];
@@ -112,13 +113,17 @@ function shot(p: Point, [dx, dy]: Dir): Shot {
   return { x: p.x, y: p.y, dx, dy };
 }
 
-function fire([fireX, fireY]: Dir): InputState {
-  return { ...NO_INPUT, fireX, fireY };
+// Spec 3D-3 and 3D-12 (until WP 11): the Vermazer in the tests' arenas faces right (heading
+// 0); this tick's input turns it to face d and fires, so the shot of 2.5 goes d. Holding fire
+// on later ticks keeps firing that way.
+function fire(d: Dir): InputState {
+  return { ...NO_INPUT, turn: headingOf(d), fire: true };
 }
 
-function move([moveX, moveY]: Dir): InputState {
-  return { ...NO_INPUT, moveX, moveY };
-}
+const FIRE: InputState = { ...NO_INPUT, fire: true };
+
+// Forward held for a Vermazer facing right: it moves right 1/3 cell per tick (3D-3).
+const FORWARD: InputState = { ...NO_INPUT, forward: 1 };
 
 // An open grid, walls at the given cells.
 function grid(width: number, height: number, walls: readonly Point[] = []) {
@@ -211,7 +216,7 @@ function arena(setup: Setup = {}): GameState {
   return {
     ...g,
     maze: setup.maze ?? field,
-    vermazer: { ...g.vermazer, ...(setup.vermazer ?? P) },
+    vermazer: { ...g.vermazer, heading: 0, ...(setup.vermazer ?? P) },
     nests: [],
     mazerats: setup.mazerats ?? [],
     ghosts: [],
@@ -432,16 +437,18 @@ describe("2.5 Bullets: 36 cells/s, 3 steps every 5 ticks", () => {
 
 describe("2.5 Bullets / 4.3: an entity that steps onto a shot between its steps is hit on the next tick", () => {
   // A Mazerat's shot going up in column 120, from row 100. It steps up on ticks 1, 3, 5, ...:
-  // after tick 1 it covers rows 99 and 100, after tick 3 rows 98 and 99. The Vermazer, just left
-  // of its column, steps right onto it between two of its steps.
+  // after tick 1 it covers rows 99 and 100, after tick 3 rows 98 and 99. The Vermazer, at
+  // column - 4 + 0.4 (its grid position just left of the shot's column), moves right 1/3 cell
+  // onto it between two of its steps: its grid position is then column - 3 (3D-3; 3D-12: until
+  // WP 06 overlap is judged by its footprint at its grid position).
   const column = 120;
   const upShot = shot({ x: column, y: 100 }, UP);
 
-  it("the Vermazer steps onto it on tick 2 and is hit on tick 3, a tick the shot would step", () => {
-    const vermazer = { x: column - VERMAZER, y: 97 };
+  it("the Vermazer moves onto it on tick 2 and is hit on tick 3, a tick the shot would step", () => {
+    const vermazer = { x: column - VERMAZER + 0.4, y: 97 };
     const states = run(arena({ vermazer, mazeratShots: [upShot] }), [
       NO_INPUT,
-      move(RIGHT),
+      FORWARD,
       NO_INPUT,
     ]);
     const lives = states[0].lives;
@@ -449,10 +456,11 @@ describe("2.5 Bullets / 4.3: an entity that steps onto a shot between its steps 
     expect(states[2].mazeratShots.map(look)).toEqual([
       flying({ x: column, y: 99 }, UP),
     ]);
-    expect(where(states[2].vermazer)).toEqual({
-      x: column - VERMAZER + 1,
-      y: 97,
-    });
+    expect(states[2].vermazer.x).toBeCloseTo(
+      column - VERMAZER + 0.4 + 1 / 3,
+      9,
+    );
+    expect(states[2].vermazer.y).toBe(97);
     expect(states[2].lives).toBe(lives);
     expect(states[2].respawn).toBe(0);
     // Tick 3: hit where it stands, and gone.
@@ -461,22 +469,23 @@ describe("2.5 Bullets / 4.3: an entity that steps onto a shot between its steps 
     expect(states[3].mazeratShots).toEqual([]);
   });
 
-  it("the Vermazer steps onto it on tick 3 and is hit on tick 4, a tick the shot does not step", () => {
-    const vermazer = { x: column - VERMAZER, y: 96 };
+  it("the Vermazer moves onto it on tick 3 and is hit on tick 4, a tick the shot does not step", () => {
+    const vermazer = { x: column - VERMAZER + 0.4, y: 96 };
     const states = run(arena({ vermazer, mazeratShots: [upShot] }), [
       NO_INPUT,
       NO_INPUT,
-      move(RIGHT),
+      FORWARD,
       NO_INPUT,
     ]);
     const lives = states[0].lives;
     expect(states[3].mazeratShots.map(look)).toEqual([
       flying({ x: column, y: 98 }, UP),
     ]);
-    expect(where(states[3].vermazer)).toEqual({
-      x: column - VERMAZER + 1,
-      y: 96,
-    });
+    expect(states[3].vermazer.x).toBeCloseTo(
+      column - VERMAZER + 0.4 + 1 / 3,
+      9,
+    );
+    expect(states[3].vermazer.y).toBe(96);
     expect(states[3].lives).toBe(lives);
     expect(states[3].respawn).toBe(0);
     expect(states[4].lives).toBe(lives - 1);
@@ -726,10 +735,10 @@ describe("2.5 Bullets: the fire rate is unchanged", () => {
   it.each(EIGHT)(
     "holding fire %s fires on ticks 1, 14, 27 and 40, every 13 ticks",
     (_name, d) => {
-      const states = run(
-        arena(),
-        Array.from({ length: 45 }, () => fire(d)),
-      );
+      const states = run(arena(), [
+        fire(d),
+        ...Array.from({ length: 44 }, () => FIRE),
+      ]);
       const fired = range(1, 45).filter(
         (t) => states[t].shots.length > states[t - 1].shots.length,
       );

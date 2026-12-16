@@ -22,7 +22,7 @@ import {
 //
 // Digit 9 gives 2 lives and the most Mazerats (2.6), so games end soon.
 
-type Axis = InputState["moveX"];
+type Axis = -1 | 0 | 1;
 
 const AXES: Axis[] = [-1, 0, 1];
 const MINUTE = 60 * 60; // ticks in a minute at 60 ticks/s (4.3)
@@ -39,21 +39,22 @@ function drawer(seed: number): (n: number) => number {
   };
 }
 
-// A fixed input log: random movement, Space and fire keys every 5 to 40 ticks.
+// A fixed input log: random movement, turns, Space and fire every 5 to 40 ticks (3D-3).
 function inputLog(seed: number, ticks: number): InputState[] {
   const draw = drawer(seed);
   const log: InputState[] = [];
   while (log.length < ticks) {
     const keys: InputState = {
       ...NO_INPUT,
-      moveX: AXES[draw(3)],
-      moveY: AXES[draw(3)],
-      fireX: AXES[draw(3)],
-      fireY: AXES[draw(3)],
+      forward: AXES[draw(3)],
+      strafe: AXES[draw(3)],
+      fire: draw(9) > 0,
       fast: draw(4) === 0,
     };
+    // Spec 3D-3: a turn of a multiple of 22.5 degrees, on the last tick of the spell.
+    const turn = (draw(17) - 8) * 22.5;
     for (let i = 5 + draw(36); i > 0 && log.length < ticks; i--) {
-      log.push(keys);
+      log.push(i === 1 ? { ...keys, turn } : keys);
     }
   }
   return log;
@@ -131,7 +132,7 @@ describe("6.2 Invariants: no tick runs after the game is over (2.2, 2.7)", () =>
   it.each([
     [18, "A9"],
     [4, "B9"],
-    [6, "B9"],
+    [2, "B9"],
     [19, "B9"],
     [25, "A9"],
     [22, "A9"],

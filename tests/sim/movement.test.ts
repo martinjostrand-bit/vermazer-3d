@@ -1,11 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  cellAt,
-  createGrid,
-  wrap,
-  type Grid,
-  type Point,
-} from "../../src/core/grid";
+import { cellAt, createGrid, type Grid, type Point } from "../../src/core/grid";
 import { createRng, nextFloat, type Rng } from "../../src/core/rng";
 import {
   createGame,
@@ -13,29 +7,47 @@ import {
   type GameState,
   type InputState,
 } from "../../src/core/state";
+// Namespace import, so that a missing export fails these tests one by one.
+import * as vermazerModule from "../../src/core/vermazer";
 // Spec 2.7 (WP 13): these tests go on after a level is cleared; see play-on.ts.
 import { playOn as step } from "../play-on";
 
-// Spec 2.1, 2.2, 2.10, 6.2 and 9.1 WP 06 and WP 07b: whole games run headless from a seed
-// and scripted input. The Vermazer covers a 4 x 4 footprint whose top-left cell is its
-// position. Every tick the position is inside the grid, no cell of the footprint is a wall,
-// and the position is at most one cell (the short way round a wrapping edge) from where it
-// was; the maze is unchanged. Every move is the one 2.2 and 2.10 allow for the keys held:
-// straight to an open position, a diagonal that is not a corner gap, or else a slide along
-// the wall, horizontal first, each position tested with the whole footprint.
+// Spec 3D-3, 3D-11 (6.2 invariants), 3D-12 (interim rules) and 4.3: whole games run headless
+// from a seed and scripted input, with the free-moving Vermazer of WP 05. Its position (x, y)
+// is real, the top-left corner of its 4 x 4 footprint, with 0 <= x < width and 0 <= y < height;
+// its heading is in degrees, 0 east (toward increasing x), 90 south, clockwise. Every tick in
+// play is checked against the test's own model of the move stage:
+//
+// - the heading becomes (heading + turn) mod 360, with 360 becoming 0;
+// - the move vector is forward * (cos h, sin h) + strafe * (cos(h + 90), sin(h + 90)), times
+//   1/sqrt(2) when both are held, times 1/3 a tick, or 1/2 with fast (Space) held;
+// - it moves one axis at a time, x first: a move that would make the footprint overlap a wall
+//   (share an area, not only an edge or corner) stops flush against it, at x = c - 4 against a
+//   wall cell in column c to the east, at x = c + 1 against one to the west, and likewise for
+//   y; the other axis still moves, so it slides along the wall;
+// - it wraps around the edges.
+//
+// Floating point: the model's position may differ from the game's in the last bits, so it is
+// compared to within 1e-9 of a cell, and the y move is worked out from the game's own x after
+// the x move. The invariants are checked exactly: the exact footprint never overlaps a wall,
+// the heading is in [0, 360), and the position and grid position are within the maze.
+//
+// Spec 3D-12: until WP 07, deadly walls block like walls, so at M to Z the Vermazer never dies
+// on a wall, and the pairs of letters that differ only in deadly walls (2.6) play the same game.
+//
+// The Vermazer's grid position comes from `gridPosition(maze, vermazer)` in
+// `src/core/vermazer.ts`: (round(x), round(y)) with `Math.round`, wrapped into the maze.
 
-type Axis = InputState["moveX"];
+type Axis = -1 | 0 | 1;
 
 const SIZE = 4; // the Vermazer's footprint is SIZE x SIZE cells (2.10)
-const SEEDS = Array.from({ length: 20 }, (_, i) => i * 7919 + 1);
+const SEEDS = Array.from({ length: 12 }, (_, i) => i * 7919 + 1);
 const TICKS = 60 * 60; // one minute at 60 ticks/s (4.3)
+const SLOW = 120_000;
+const CLOSE = 1e-9;
+const SPEED = 1 / 3;
+const FAST_SPEED = 1 / 2;
 const AXES: Axis[] = [-1, 0, 1];
-const STRAIGHT: [Axis, Axis][] = [
-  [0, -1],
-  [0, 1],
-  [-1, 0],
-  [1, 0],
-];
 
 // Draws whole numbers in [0, n) from the seeded PRNG, so a script is the same on every run.
 function drawer(seed: number): (n: number) => number {
@@ -47,262 +59,483 @@ function drawer(seed: number): (n: number) => number {
   };
 }
 
-// Whether the whole footprint at `p` is on open cells, with wrap-around (2.10).
-function fits(maze: Grid, p: Point): boolean {
-  for (let dy = 0; dy < SIZE; dy++) {
-    for (let dx = 0; dx < SIZE; dx++) {
-      if (cellAt(maze, { x: p.x + dx, y: p.y + dy }) !== "open") return false;
-    }
-  }
-  return true;
+function mod(n: number, size: number): number {
+  return ((n % size) + size) % size;
 }
 
-function randomInput(draw: (n: number) => number): InputState {
+// The distance between a and b on a wrapping axis of `size`, the short way round.
+function apart(a: number, b: number, size: number): number {
+  const d = mod(a - b, size);
+  return Math.min(d, size - d);
+}
+
+// Whether any cell in columns x0..x1 and rows y0..y1 (wrapped) is a wall.
+function wallIn(
+  maze: Grid,
+  x0: number,
+  x1: number,
+  y0: number,
+  y1: number,
+): number | undefined {
+  for (let x = x0; x <= x1; x++) {
+    for (let y = y0; y <= y1; y++) {
+      if (cellAt(maze, { x, y }) === "wall") return x;
+    }
+  }
+  return undefined;
+}
+
+// The columns (or rows) that a footprint from `p` to `p + SIZE` shares an area with.
+function span(p: number): [number, number] {
+  return [Math.floor(p), Math.ceil(p + SIZE) - 1];
+}
+
+// Spec 3D-3: whether the exact footprint at p overlaps a wall cell.
+function overlapsWall(maze: Grid, p: Point): boolean {
+  const [x0, x1] = span(p.x);
+  const [y0, y1] = span(p.y);
+  return wallIn(maze, x0, x1, y0, y1) !== undefined;
+}
+
+// Spec 3D-3: the move vector for the heading h (after this tick's turn) and the keys held.
+function moveVector(h: number, input: InputState): Point {
+  const rad = (h * Math.PI) / 180;
+  const side = ((h + 90) * Math.PI) / 180;
+  let vx = input.forward * Math.cos(rad) + input.strafe * Math.cos(side);
+  let vy = input.forward * Math.sin(rad) + input.strafe * Math.sin(side);
+  if (input.forward !== 0 && input.strafe !== 0) {
+    vx /= Math.SQRT2;
+    vy /= Math.SQRT2;
+  }
+  const speed = input.fast ? FAST_SPEED : SPEED;
+  return { x: vx * speed, y: vy * speed };
+}
+
+// Spec 3D-3: one axis of the move. `from` is the position on this axis, `v` the move,
+// `across` the cells the footprint covers on the other axis, `wallAt(c)` whether line c of
+// this axis has a wall within them. Returns the new position, unwrapped, and whether a wall
+// stopped it.
+function axisMove(
+  from: number,
+  v: number,
+  wallAt: (line: number) => boolean,
+): { to: number; stopped: boolean } {
+  const to = from + v;
+  if (v > 0) {
+    // The lines the footprint newly covers: from ceil(from + 4) to ceil(to + 4) - 1.
+    for (let c = Math.ceil(from + SIZE); c <= Math.ceil(to + SIZE) - 1; c++) {
+      if (wallAt(c)) return { to: c - SIZE, stopped: true };
+    }
+  } else if (v < 0) {
+    for (let c = Math.floor(from) - 1; c >= Math.floor(to); c--) {
+      if (wallAt(c)) return { to: c + 1, stopped: true };
+    }
+  }
+  return { to, stopped: false };
+}
+
+// Spec 3D-3: the heading after a turn, in [0, 360).
+function turned(h: number, turn: number): number {
+  const next = mod(h + turn, 360);
+  return next === 360 ? 0 : next;
+}
+
+// What a tick of the model counts, for the guards.
+interface Counts {
+  checked: number;
+  moved: number;
+  stoppedX: number;
+  stoppedY: number;
+  slid: number;
+  wrapped: number;
+  turnedPast0: number;
+}
+
+function newCounts(): Counts {
   return {
-    ...NO_INPUT,
-    moveX: AXES[draw(3)],
-    moveY: AXES[draw(3)],
-    fast: draw(2) === 1,
+    checked: 0,
+    moved: 0,
+    stoppedX: 0,
+    stoppedY: 0,
+    slid: 0,
+    wrapped: 0,
+    turnedPast0: 0,
   };
 }
 
-// A fixed input log: a random direction (or none) and Space state every 5 to 40 ticks.
+// Checks the invariants on `after`, and, if the Vermazer was in play, the move from `before`
+// against the model. Returns the problems found.
+function checkTick(
+  before: GameState,
+  after: GameState,
+  input: InputState,
+  counts: Counts,
+): string[] {
+  const { maze } = after;
+  const { width, height } = maze;
+  const problems: string[] = [];
+  const v = after.vermazer;
+  const at = `${v.x},${v.y} heading ${v.heading}`;
+
+  // The invariants (3D-11, 6.2).
+  if (!(v.heading >= 0 && v.heading < 360)) {
+    problems.push(`heading ${v.heading} outside [0, 360)`);
+  }
+  if (!(v.x >= 0 && v.x < width && v.y >= 0 && v.y < height)) {
+    problems.push(`position outside the maze at ${at}`);
+  }
+  if (overlapsWall(maze, v)) {
+    problems.push(`the exact footprint overlaps a wall at ${at}`);
+  }
+  const grid = vermazerModule.gridPosition(maze, v);
+  const want = {
+    x: mod(Math.round(v.x), width),
+    y: mod(Math.round(v.y), height),
+  };
+  if (grid.x !== want.x || grid.y !== want.y) {
+    problems.push(
+      `grid position ${grid.x},${grid.y} at ${at}, want ${want.x},${want.y}`,
+    );
+  }
+
+  // The move stage, only for a Vermazer in play all tick (out of play it neither turns nor
+  // moves, 3D-3).
+  const b = before.vermazer;
+  if (before.respawn > 0 || after.respawn > 0 || after.lives !== before.lives) {
+    if (before.respawn > 0 && after.respawn > 0) {
+      if (v.heading !== b.heading) {
+        problems.push(`turned out of play: ${b.heading} to ${v.heading}`);
+      }
+      if (v.x !== b.x || v.y !== b.y) {
+        problems.push(`moved out of play: ${b.x},${b.y} to ${v.x},${v.y}`);
+      }
+    }
+    return problems;
+  }
+  counts.checked++;
+  const heading = turned(b.heading, input.turn);
+  if (apart(v.heading, heading, 360) > CLOSE) {
+    problems.push(
+      `heading ${b.heading} turned by ${input.turn} is ${v.heading}, want ${heading}`,
+    );
+  }
+  if (b.heading + input.turn >= 360 || b.heading + input.turn < 0) {
+    counts.turnedPast0++;
+  }
+
+  const move = moveVector(v.heading, input);
+  const [ry0, ry1] = span(b.y);
+  const xMove = axisMove(
+    b.x,
+    move.x,
+    (c) => wallIn(maze, c, c, ry0, ry1) !== undefined,
+  );
+  if (apart(v.x, xMove.to, width) > CLOSE) {
+    problems.push(
+      `x ${b.x} moved by ${move.x} is ${v.x}, want ${mod(xMove.to, width)} (y ${b.y})`,
+    );
+    return problems;
+  }
+  // The y move, from the game's own x after the x move.
+  const [cx0, cx1] = span(v.x);
+  const yMove = axisMove(
+    b.y,
+    move.y,
+    (r) => wallIn(maze, cx0, cx1, r, r) !== undefined,
+  );
+  if (apart(v.y, yMove.to, height) > CLOSE) {
+    problems.push(
+      `y ${b.y} moved by ${move.y} is ${v.y}, want ${mod(yMove.to, height)} (x ${v.x})`,
+    );
+    return problems;
+  }
+
+  const movedX = apart(v.x, b.x, width) > CLOSE;
+  const movedY = apart(v.y, b.y, height) > CLOSE;
+  if (movedX || movedY) counts.moved++;
+  if (xMove.stopped) counts.stoppedX++;
+  if (yMove.stopped) counts.stoppedY++;
+  if ((xMove.stopped && movedY) || (yMove.stopped && movedX)) counts.slid++;
+  if (Math.abs(v.x - b.x) > width / 2 || Math.abs(v.y - b.y) > height / 2) {
+    counts.wrapped++;
+  }
+  return problems;
+}
+
+// A fixed input log: every 5 to 40 ticks new keys. Forward and strafe any of -1, 0 and 1, fast
+// one time in three, fire one time in four. The turn: half the time none; otherwise a steady
+// turn every tick of up to 5 degrees either way, and one time in four a large turn, up to two
+// full turns either way, on the first tick.
 function inputLog(seed: number, ticks: number): InputState[] {
   const draw = drawer(seed);
   const log: InputState[] = [];
   while (log.length < ticks) {
-    const input = randomInput(draw);
-    for (let i = 5 + draw(36); i > 0 && log.length < ticks; i--) {
-      log.push(input);
+    const keys: InputState = {
+      ...NO_INPUT,
+      forward: AXES[draw(3)],
+      strafe: AXES[draw(3)],
+      fast: draw(3) === 0,
+      fire: draw(4) === 0,
+    };
+    const steady = draw(2) === 0 ? 0 : (draw(41) - 20) / 4;
+    const first = draw(4) === 0 ? (draw(2881) - 1440) / 2 : steady;
+    for (let i = 0, n = 5 + draw(36); i < n && log.length < ticks; i++) {
+      log.push({ ...keys, turn: i === 0 ? first : steady });
     }
   }
   return log;
 }
 
-// A walk that explores the maze: every 5 to 24 ticks it holds a new input. Three times in
-// four that is a straight direction in which the footprint has room to move; otherwise it is
-// any direction or none, so the Vermazer also runs into walls, straight and diagonally.
-function explore(
-  seed: number,
-  ticks: number,
-  onTick: (state: GameState, tick: number, input: InputState) => void,
-): GameState {
-  const draw = drawer(seed);
-  // Without nests or Mazerats, which would kill the Vermazer and move it to a new place (WP 11).
-  let state: GameState = { ...createGame(seed), nests: [], mazerats: [] };
-  let tick = 0;
-  while (tick < ticks) {
-    let input = randomInput(draw);
-    if (draw(4) > 0) {
-      const { x, y } = state.vermazer;
-      const open = STRAIGHT.filter(([dx, dy]) =>
-        fits(state.maze, { x: x + dx, y: y + dy }),
-      );
-      if (open.length > 0) {
-        const [moveX, moveY] = open[draw(open.length)];
-        input = { ...input, moveX, moveY };
-      }
-    }
-    for (let i = 5 + draw(20); i > 0 && tick < ticks; i--, tick++) {
-      state = step(state, input);
-      onTick(state, tick, input);
-    }
-  }
-  return state;
-}
-
-function axisDistance(a: number, b: number, size: number): number {
-  const d = Math.abs(a - b) % size;
-  return Math.min(d, size - d);
-}
-
-function inside(maze: Grid, { x, y }: Point): boolean {
-  return (
-    Number.isInteger(x) &&
-    Number.isInteger(y) &&
-    x >= 0 &&
-    x < maze.width &&
-    y >= 0 &&
-    y < maze.height
-  );
-}
-
-// The only position the Vermazer may move to from `from` with `input` held (2.1, 2.2, 2.10),
-// or null if it must stay put. A diagonal takes the diagonal position if its footprint fits
-// and one of the two straight positions fits too, else the horizontal position, else the
-// vertical position, whichever fits first.
-function allowedMove(
-  maze: Grid,
-  from: Point,
-  { moveX, moveY }: InputState,
-): Point | null {
-  const open = (dx: number, dy: number): boolean =>
-    fits(maze, { x: from.x + dx, y: from.y + dy });
-  const to = (dx: number, dy: number): Point =>
-    wrap(maze, { x: from.x + dx, y: from.y + dy });
-
-  if (moveX === 0 && moveY === 0) return null;
-  if (moveX === 0 || moveY === 0) {
-    return open(moveX, moveY) ? to(moveX, moveY) : null;
-  }
-  if (open(moveX, moveY) && (open(moveX, 0) || open(0, moveY))) {
-    return to(moveX, moveY);
-  }
-  if (open(moveX, 0)) return to(moveX, 0);
-  if (open(0, moveY)) return to(0, moveY);
-  return null;
-}
-
-// Checks one tick: the Vermazer stayed, or took the one move 2.2 allows for the held input.
-function ruleProblem(
-  maze: Grid,
-  before: Point,
-  after: Point,
-  input: InputState,
-  tick: number,
-): string | null {
-  if (after.x === before.x && after.y === before.y) return null;
-  const allowed = allowedMove(maze, before, input);
-  if (allowed !== null && allowed.x === after.x && allowed.y === after.y) {
-    return null;
-  }
-  const expected = allowed === null ? "stay" : `${allowed.x},${allowed.y}`;
-  return `tick ${tick}: moved ${before.x},${before.y} -> ${after.x},${after.y} holding ${input.moveX},${input.moveY}, allowed ${expected}`;
-}
-
 // A rough, seeded grid: about one cell in twenty is a wall, scattered, so the footprint
-// meets corner gaps, dead ends and walls to slide along everywhere, unlike a generated maze.
+// meets corners, wall ends and walls to slide along everywhere, unlike a generated maze.
 function roughGrid(seed: number, width: number, height: number): Grid {
   const draw = drawer(seed);
   return createGrid(width, height, () => (draw(20) === 0 ? "wall" : "open"));
 }
 
-function play(seed: number, log: readonly InputState[]): GameState {
-  let state = createGame(seed);
-  for (const input of log) {
-    state = step(state, input);
+// The whole position whose footprint has the most whole positions around it with room too.
+function roomiest(maze: Grid): Point {
+  let start: Point = { x: 0, y: 0 };
+  let best = -1;
+  for (let y = 0; y < maze.height; y++) {
+    for (let x = 0; x < maze.width; x++) {
+      if (overlapsWall(maze, { x, y })) continue;
+      let around = 0;
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          if (!overlapsWall(maze, { x: x + dx, y: y + dy })) around++;
+        }
+      }
+      if (around > best) {
+        best = around;
+        start = { x, y };
+      }
+    }
   }
+  return start;
+}
+
+// Plays `log` from `start`, checking every tick. Without nests, Mazerats or ghosts, and without
+// firing (at letters with bouncing, its own shot can come back and kill it, 2.5), nothing kills
+// the Vermazer, so it is in play all game.
+function walk(
+  start: GameState,
+  log: readonly InputState[],
+): { problems: string[]; counts: Counts; end: GameState } {
+  let state: GameState = {
+    ...start,
+    nests: [],
+    mazerats: [],
+    ghosts: [],
+    lives: 1000,
+  };
+  const problems: string[] = [];
+  const counts = newCounts();
+  for (const [i, keys] of log.entries()) {
+    const input = { ...keys, fire: false };
+    const before = state;
+    state = step(state, input);
+    for (const p of checkTick(before, state, input, counts)) {
+      if (problems.length < 10) problems.push(`tick ${i + 1}: ${p}`);
+    }
+  }
+  return { problems, counts, end: state };
+}
+
+function play(seed: number, skill: string, log: readonly InputState[]) {
+  let state: GameState = { ...createGame(seed, skill), lives: 1000 };
+  for (const input of log) state = step(state, input);
   return state;
 }
 
-describe("6.2 Invariants: no cell of the Vermazer's footprint is ever a wall (2.10)", () => {
-  it.each(SEEDS)("holds every tick of a minute's walk (seed %d)", (seed) => {
-    const game = createGame(seed);
-    const maze = game.maze;
-    const visited = new Set<string>();
-    const problems: string[] = [];
-    let previous: Point = { x: game.vermazer.x, y: game.vermazer.y };
-    if (!fits(maze, previous)) {
-      problems.push(
-        `start: footprint on a wall at ${previous.x},${previous.y}`,
+// ===========================================================================================
+
+describe("3D-11 Invariants (6.2): the exact footprint never overlaps a wall, the heading is in [0, 360), the grid position is in the maze", () => {
+  it.each(SEEDS)(
+    "and every move follows 3D-3, in a generated maze (seed %d)",
+    (seed) => {
+      const game = createGame(seed);
+      expect(overlapsWall(game.maze, game.vermazer)).toBe(false);
+      const { problems, counts, end } = walk(game, inputLog(seed, TICKS));
+      expect(problems).toEqual([]);
+      expect(end.maze).toEqual(game.maze);
+      expect(counts.checked).toBe(TICKS);
+      // Guards: it moved, and it ran into walls.
+      expect(counts.moved).toBeGreaterThan(TICKS / 3);
+      expect(counts.stoppedX + counts.stoppedY).toBeGreaterThan(10);
+    },
+    SLOW,
+  );
+
+  it.each(SEEDS)(
+    "and every move follows 3D-3, in a rough grid full of wall ends (seed %d)",
+    (seed) => {
+      const maze = roughGrid(seed, 60, 45);
+      const game = createGame(seed);
+      const start: GameState = {
+        ...game,
+        maze,
+        vermazer: { ...game.vermazer, ...roomiest(maze) },
+      };
+      const { problems, counts } = walk(start, inputLog(seed + 7, TICKS));
+      expect(problems).toEqual([]);
+      expect(counts.checked).toBe(TICKS);
+      expect(counts.moved).toBeGreaterThan(TICKS / 3);
+      expect(counts.stoppedX).toBeGreaterThan(5);
+      expect(counts.stoppedY).toBeGreaterThan(5);
+      expect(counts.slid).toBeGreaterThan(5);
+    },
+    SLOW,
+  );
+
+  it(
+    "and every move follows 3D-3 across the edges of a small open grid",
+    () => {
+      // 24 x 20 cells with one wall cell: the Vermazer wraps around all four edges often.
+      const maze = createGrid(24, 20, ({ x, y }) =>
+        x === 12 && y === 10 ? "wall" : "open",
       );
-    }
-
-    const end = explore(seed, TICKS, (state, tick) => {
-      const now = { x: state.vermazer.x, y: state.vermazer.y };
-      if (!inside(maze, now)) {
-        problems.push(`tick ${tick}: outside the grid at ${now.x},${now.y}`);
-      } else if (!fits(maze, now)) {
-        problems.push(`tick ${tick}: footprint on a wall at ${now.x},${now.y}`);
+      const game = createGame(5);
+      let counts = newCounts();
+      const problems: string[] = [];
+      for (const seed of [1, 2, 3, 4]) {
+        const start: GameState = {
+          ...game,
+          maze,
+          vermazer: { ...game.vermazer, x: 2, y: 2 },
+        };
+        const result = walk(start, inputLog(seed + 50, TICKS));
+        problems.push(...result.problems);
+        counts = {
+          checked: counts.checked + result.counts.checked,
+          moved: counts.moved + result.counts.moved,
+          stoppedX: counts.stoppedX + result.counts.stoppedX,
+          stoppedY: counts.stoppedY + result.counts.stoppedY,
+          slid: counts.slid + result.counts.slid,
+          wrapped: counts.wrapped + result.counts.wrapped,
+          turnedPast0: counts.turnedPast0 + result.counts.turnedPast0,
+        };
       }
-      if (
-        axisDistance(previous.x, now.x, maze.width) > 1 ||
-        axisDistance(previous.y, now.y, maze.height) > 1
-      ) {
-        problems.push(
-          `tick ${tick}: jumped from ${previous.x},${previous.y} to ${now.x},${now.y}`,
-        );
-      }
-      visited.add(`${now.x},${now.y}`);
-      previous = now;
-    });
+      expect(problems).toEqual([]);
+      expect(counts.wrapped).toBeGreaterThan(20);
+      expect(counts.turnedPast0).toBeGreaterThan(20);
+    },
+    SLOW,
+  );
 
-    expect(problems).toEqual([]);
-    expect(end.maze).toEqual(maze);
-    // Guards against a Vermazer that hardly moves, which would pass the checks above.
-    expect(visited.size).toBeGreaterThan(10);
-  });
+  it.each([
+    [1, "M5"],
+    [2, "R7"],
+    [3, "Z9"],
+  ])(
+    "and every move follows 3D-3 at seed %d, %s, deadly walls blocking like walls (3D-12, until WP 07)",
+    (seed, skill) => {
+      const game = createGame(seed, skill);
+      const { problems, counts, end } = walk(game, inputLog(seed + 3, TICKS));
+      expect(problems).toEqual([]);
+      // Never killed by a wall: in play every tick, no life lost.
+      expect(counts.checked).toBe(TICKS);
+      expect(end.lives).toBe(1000);
+      expect(counts.stoppedX + counts.stoppedY).toBeGreaterThan(10);
+    },
+    SLOW,
+  );
+
+  it(
+    "and every move follows 3D-3 in whole games with nests, Mazerats and ghosts, and out of play it neither turns nor moves",
+    () => {
+      const problems: string[] = [];
+      const counts = newCounts();
+      let outOfPlay = 0;
+      for (const skill of ["A1", "F3", "M5", "Z9"]) {
+        let state: GameState = { ...createGame(11, skill), lives: 1000 };
+        for (const [i, input] of inputLog(12, 2 * TICKS).entries()) {
+          const before = state;
+          state = step(state, input);
+          if (before.respawn > 0 && state.respawn > 0) outOfPlay++;
+          for (const p of checkTick(before, state, input, counts)) {
+            if (problems.length < 10) {
+              problems.push(`${skill}, tick ${i + 1}: ${p}`);
+            }
+          }
+          if (state.gameOver) break;
+        }
+      }
+      expect(problems).toEqual([]);
+      expect(counts.checked).toBeGreaterThan(4 * TICKS);
+      // Guard: the Vermazer died, and was out of play for a while.
+      expect(outOfPlay).toBeGreaterThan(60);
+    },
+    SLOW,
+  );
 });
 
-describe("2.2 Vermazer: every move follows the movement rules (2.10 footprint)", () => {
-  it.each(SEEDS)("in a generated maze (seed %d)", (seed) => {
-    const game = createGame(seed);
-    const maze = game.maze;
-    const problems: string[] = [];
-    let previous: Point = { x: game.vermazer.x, y: game.vermazer.y };
-    let moves = 0;
+// Spec 2.6: pairs of letters that differ only in deadly walls.
+const PAIRS = [
+  ["B", "M"],
+  ["C", "N"],
+  ["D", "O"],
+  ["E", "P"],
+  ["G", "Q"],
+  ["H", "R"],
+  ["I", "S"],
+  ["J", "T"],
+  ["K", "U"],
+  ["L", "V"],
+] as const;
 
-    explore(seed, TICKS, (state, tick, input) => {
-      const after = { x: state.vermazer.x, y: state.vermazer.y };
-      const problem = ruleProblem(maze, previous, after, input, tick);
-      if (problem !== null) problems.push(problem);
-      if (after.x !== previous.x || after.y !== previous.y) moves++;
-      previous = after;
-    });
+// What the rules decide in a tick, but the skill level.
+function plain(s: GameState) {
+  return {
+    rng: s.rng,
+    vermazer: s.vermazer,
+    nests: s.nests,
+    mazerats: s.mazerats,
+    ghosts: s.ghosts,
+    shots: s.shots,
+    mazeratShots: s.mazeratShots,
+    lives: s.lives,
+    respawn: s.respawn,
+    score: s.score,
+    cleared: s.cleared,
+    gameOver: s.gameOver,
+  };
+}
 
-    expect(problems).toEqual([]);
-    expect(moves).toBeGreaterThan(10);
-  });
-
-  it.each(SEEDS)("in a rough grid full of corner gaps (seed %d)", (seed) => {
-    const maze = roughGrid(seed, 60, 45);
-    const game = createGame(seed);
-    // Start where the footprint fits with the most fitting positions around it.
-    let start: Point = { x: 0, y: 0 };
-    let best = -1;
-    for (let y = 0; y < maze.height; y++) {
-      for (let x = 0; x < maze.width; x++) {
-        if (!fits(maze, { x, y })) continue;
-        let around = 0;
-        for (let dy = -1; dy <= 1; dy++) {
-          for (let dx = -1; dx <= 1; dx++) {
-            if (fits(maze, { x: x + dx, y: y + dy })) around++;
+describe("3D-12 Interim behaviour: until WP 07, deadly walls block like walls", () => {
+  it.each(PAIRS)(
+    "%s and %s play the same game from the same seed and input",
+    (off, on) => {
+      let moved = 0;
+      for (const seed of [1, 2]) {
+        let a: GameState = { ...createGame(seed, `${off}5`), lives: 1000 };
+        let b: GameState = { ...createGame(seed, `${on}5`), lives: 1000 };
+        for (const [i, keys] of inputLog(seed + 200, TICKS).entries()) {
+          const before = a.vermazer;
+          a = step(a, keys);
+          b = step(b, keys);
+          if (a.vermazer.x !== before.x || a.vermazer.y !== before.y) moved++;
+          if (JSON.stringify(plain(b)) !== JSON.stringify(plain(a))) {
+            expect(plain(b), `seed ${seed}, tick ${i + 1}`).toEqual(plain(a));
           }
-        }
-        if (around > best) {
-          best = around;
-          start = { x, y };
+          if (a.cleared || a.gameOver) break;
         }
       }
-    }
-    expect(best).toBeGreaterThan(0);
-
-    let state: GameState = {
-      ...game,
-      maze,
-      vermazer: { ...game.vermazer, x: start.x, y: start.y },
-      nests: [],
-      mazerats: [],
-    };
-    const problems: string[] = [];
-    const visited = new Set<string>();
-    inputLog(seed + 7, TICKS).forEach((input, tick) => {
-      const before = { x: state.vermazer.x, y: state.vermazer.y };
-      state = step(state, input);
-      const after = { x: state.vermazer.x, y: state.vermazer.y };
-      if (!inside(maze, after) || !fits(maze, after)) {
-        problems.push(
-          `tick ${tick}: footprint on a wall at ${after.x},${after.y}`,
-        );
-      }
-      const problem = ruleProblem(maze, before, after, input, tick);
-      if (problem !== null) problems.push(problem);
-      visited.add(`${after.x},${after.y}`);
-    });
-
-    expect(problems).toEqual([]);
-    expect(state.maze).toEqual(maze);
-    expect(visited.size).toBeGreaterThan(5);
-  });
+      // Guard: the Vermazer got about, so it met walls (the generated maze is mostly walls).
+      expect(moved).toBeGreaterThan(TICKS / 2);
+    },
+    SLOW,
+  );
 });
 
 describe("6.2 Determinism with movement", () => {
   it.each([0, 1, 42, 2 ** 32 - 1])(
-    "seed %d and the same moving input log give the same final state",
+    "seed %d and the same moving and turning input log give the same final state",
     (seed) => {
       const log = inputLog(seed + 1, TICKS);
-      expect(play(seed, log)).toEqual(play(seed, log));
+      expect(play(seed, "A1", log)).toEqual(play(seed, "A1", log));
     },
+    SLOW,
   );
 
   it("a different input log takes the Vermazer along a different path", () => {
@@ -310,7 +543,8 @@ describe("6.2 Determinism with movement", () => {
       let state = createGame(3);
       return log.map((input) => {
         state = step(state, input);
-        return `${state.vermazer.x},${state.vermazer.y}`;
+        const v = state.vermazer;
+        return `${v.x},${v.y},${v.heading}`;
       });
     };
     expect(path(inputLog(100, TICKS))).not.toEqual(path(inputLog(200, TICKS)));

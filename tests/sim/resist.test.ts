@@ -19,7 +19,7 @@ import {
 //
 // Lives are topped up, so that the games go on after the last one (WP 13).
 
-type Axis = InputState["moveX"];
+type Axis = -1 | 0 | 1;
 
 const MINUTE = 60 * 60;
 const SLOW = 120_000;
@@ -34,7 +34,7 @@ function drawer(seed: number): (n: number) => number {
   };
 }
 
-// A scripted input log: new movement and fire keys every 30 ticks.
+// A scripted input log: new movement, a turn and fire every 30 ticks (3D-3).
 function inputLog(seed: number, ticks: number): InputState[] {
   const draw = drawer(seed);
   const log: InputState[] = [];
@@ -42,12 +42,15 @@ function inputLog(seed: number, ticks: number): InputState[] {
   for (let t = 0; t < ticks; t++) {
     if (t % 30 === 0) {
       keys = {
-        moveX: AXES[draw(3)],
-        moveY: AXES[draw(3)],
+        ...NO_INPUT,
+        forward: AXES[draw(3)],
+        strafe: AXES[draw(3)],
         fast: draw(6) === 0,
-        fireX: AXES[draw(3)],
-        fireY: AXES[draw(3)],
+        fire: draw(9) > 0,
       };
+      // Spec 3D-3: a turn of a multiple of 22.5 degrees, on the first tick of the spell.
+      log.push({ ...keys, turn: (draw(17) - 8) * 22.5 });
+      continue;
     }
     log.push(keys);
   }

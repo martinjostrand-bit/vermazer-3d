@@ -15,11 +15,15 @@ import {
 } from "../../src/core/state";
 // Spec 2.7 (WP 13): these tests go on after a level is cleared; see play-on.ts.
 import { playOn as step } from "../play-on";
+import { headingOf, keysFor } from "../aim";
 
 // Spec 2.1, 2.2, 2.5, 2.8, 2.10, 4.3, 6.2 and 9.1 WP 08: bullets.
 //
-// The fire keys held this tick are `input.fireX` and `input.fireY` (-1, 0 or 1; y grows
-// downwards, so up is fireY = -1), next to the movement keys. The shots in flight are
+// Spec 3D-3 and 3D-12 (WP 05): the Vermazer fires along its heading, after this tick's turn,
+// and until WP 11 the shot is the one of 2.5 in the one of the 8 directions nearest the
+// heading (heading / 45 rounded with `Math.round`, times 45, mod 360), from its grid position
+// (round(x), round(y)). "Firing (dx, dy)" here is turning to face that direction and holding
+// fire (`input` below); y grows downwards, so up is dy = -1. The shots in flight are
 // `state.shots`, each a 2 x 2 footprint whose position (`x`, `y`) is its top-left cell, and
 // whose direction is (`dx`, `dy`). A shot appears just outside the Vermazer's footprint in the
 // firing direction (2.10), travels in a straight line faster than any creature, and
@@ -39,7 +43,7 @@ import { playOn as step } from "../play-on";
 // appears and then release them, and allow the shot to move any whole number of cells along
 // its line in a tick, as long as it never passes a wall or a target.
 
-type Axis = InputState["moveX"];
+type Axis = -1 | 0 | 1;
 type Direction = [name: string, dx: Axis, dy: Axis];
 
 interface Box {
@@ -77,14 +81,19 @@ function delta(a: number, b: number, size: number): number {
   return d > size / 2 ? d - size : d;
 }
 
+// Spec 3D-3 and 3D-12: this tick's input for the Vermazer in `state`. With a fire direction
+// (fireX, fireY) it turns to face it and holds fire, so that the shot of 2.5 goes that way.
+// Then it moves in the map direction (moveX, moveY), by forward and strafe from the heading it
+// has after the turn (in these tests always a multiple of 45 degrees).
 function input(
+  state: GameState,
   moveX: Axis,
   moveY: Axis,
   fireX: Axis,
   fireY: Axis,
   fast = false,
 ): InputState {
-  return { ...NO_INPUT, moveX, moveY, fireX, fireY, fast };
+  return keysFor(state.vermazer.heading, [moveX, moveY], [fireX, fireY], fast);
 }
 
 function cells(box: Box): Point[] {
@@ -221,13 +230,16 @@ function plan(
 
 // --- Through step(state, input) ------------------------------------------------------------
 
-// The Vermazer alone in `maze`: no nests or Mazerats (WP 09) to stop the shots.
+// The Vermazer alone in `maze`, facing right: no nests or Mazerats (WP 09) to stop the shots.
+// Every place starts from the same new game, made once.
+let newGame: GameState | undefined;
 function place(maze: Grid, at: Point): GameState {
-  const game = createGame(1);
+  newGame ??= createGame(1);
+  const game = newGame;
   return {
     ...game,
     maze,
-    vermazer: { ...game.vermazer, x: at.x, y: at.y },
+    vermazer: { ...game.vermazer, x: at.x, y: at.y, heading: 0 },
     nests: [],
     mazerats: [],
   };
@@ -252,7 +264,14 @@ function shoot(
     const holding = !fired && tick < PATIENCE;
     current = step(
       current,
-      input(moveX, moveY, holding ? fireX : 0, holding ? fireY : 0, fast),
+      input(
+        current,
+        moveX,
+        moveY,
+        holding ? fireX : 0,
+        holding ? fireY : 0,
+        fast,
+      ),
     );
     states.push(current);
     if (current.shots.length > 0) fired = true;
@@ -454,7 +473,7 @@ describe("4.3 GameState: shots", () => {
       for (const fast of [false, true]) {
         let state = place(field, { x: 75, y: 75 });
         for (let tick = 0; tick < 3 * PATIENCE; tick++) {
-          state = step(state, input(dx, dy, 0, 0, fast));
+          state = step(state, input(state, dx, dy, 0, 0, fast));
           expect(state.shots).toEqual([]);
         }
       }
@@ -465,7 +484,7 @@ describe("4.3 GameState: shots", () => {
     let state = createGame(17);
     for (let tick = 0; tick < 4 * PATIENCE; tick++) {
       const [, dx, dy] = DIRECTIONS[Math.floor(tick / 15) % DIRECTIONS.length];
-      state = step(state, input(dx, dy, 0, 0, tick % 2 === 0));
+      state = step(state, input(state, dx, dy, 0, 0, tick % 2 === 0));
       expect(state.shots).toEqual([]);
     }
   });
@@ -823,19 +842,17 @@ describe("2.2 Vermazer / 2.5 Bullets: movement and shooting are independent", ()
   const centre = { x: 150, y: 150 };
 
   it.each(MOVES)(
-    "moving %s, the Vermazer takes the same path whether or not a fire key is held",
+    "moving %s, the Vermazer takes the same path whether or not fire is held",
     (_name, mx, my) => {
       for (const fast of [false, true]) {
         for (const [, fx, fy] of DIRECTIONS) {
           let firing = place(field, centre);
           let still = firing;
           for (let tick = 0; tick < PATIENCE; tick++) {
-            firing = step(firing, input(mx, my, fx, fy, fast));
-            still = step(still, input(mx, my, 0, 0, fast));
-            expect({ x: firing.vermazer.x, y: firing.vermazer.y }).toEqual({
-              x: still.vermazer.x,
-              y: still.vermazer.y,
-            });
+            const keys = input(firing, mx, my, fx, fy, fast);
+            firing = step(firing, keys);
+            still = step(still, { ...keys, fire: false });
+            expect(firing.vermazer).toEqual(still.vermazer);
           }
         }
       }
@@ -851,10 +868,15 @@ describe("2.2 Vermazer / 2.5 Bullets: movement and shooting are independent", ()
         const moving = trackOne(states);
         expect(moving.length, fireName).toBeGreaterThan(1);
 
-        // It appears just outside the Vermazer's footprint, before or after this tick's step.
+        // It appears just outside the Vermazer's footprint at its grid position, before or
+        // after this tick's move.
         const first = states.findIndex((s) => s.shots.length > 0);
-        const before = first === 0 ? centre : states[first - 1].vermazer;
-        const after = states[first].vermazer;
+        const grid = (p: Point): Point => ({
+          x: Math.round(p.x),
+          y: Math.round(p.y),
+        });
+        const before = first === 0 ? centre : grid(states[first - 1].vermazer);
+        const after = grid(states[first].vermazer);
         expect(
           [spawnFor(before, fx, fy), spawnFor(after, fx, fy)].map((p) =>
             wrap(field, p),
@@ -923,7 +945,7 @@ describe("2.5 Bullets: travel in a straight line, faster than any creature", () 
 
       let runner = place(field, centre);
       for (let tick = 0; tick < TICKS; tick++) {
-        runner = step(runner, input(dx, dy, 0, 0, true));
+        runner = step(runner, input(runner, dx, dy, 0, 0, true));
       }
       const vermazerCells = Math.max(
         Math.abs(runner.vermazer.x - centre.x),
@@ -943,7 +965,7 @@ describe("4.3 step(state, input) with shots", () => {
     let state = createGame(29);
     for (let tick = 0; tick < 40; tick++) {
       const [, fx, fy] = DIRECTIONS[tick % DIRECTIONS.length];
-      state = step(state, input(1, 0, fx, fy));
+      state = step(state, input(state, 1, 0, fx, fy));
     }
     return state;
   }
@@ -955,22 +977,23 @@ describe("4.3 step(state, input) with shots", () => {
     if (state === undefined) throw new Error("No shot was fired");
     const before = structuredClone(state);
     for (const [, dx, dy] of DIRECTIONS) {
-      step(state, input(dx, dy, dx, dy, true));
+      step(state, input(state, dx, dy, dx, dy, true));
     }
     expect(state).toEqual(before);
   });
 
   it("does not change the input it is given", () => {
-    const fire = input(1, -1, -1, 1, true);
+    const state = busy();
+    const fire = input(state, 1, -1, -1, 1, true);
     const before = structuredClone(fire);
-    step(busy(), fire);
+    step(state, fire);
     expect(fire).toEqual(before);
   });
 
   it("gives the same next state for the same state and input", () => {
     const state = busy();
-    expect(step(state, input(0, 1, 1, 0))).toEqual(
-      step(structuredClone(state), input(0, 1, 1, 0)),
+    expect(step(state, input(state, 0, 1, 1, 0))).toEqual(
+      step(structuredClone(state), input(state, 0, 1, 1, 0)),
     );
   });
 
@@ -985,7 +1008,7 @@ describe("4.3 step(state, input) with shots", () => {
     for (let tick = 0; tick < 20 * PATIENCE; tick++) {
       const [, mx, my] = DIRECTIONS[Math.floor(tick / 30) % DIRECTIONS.length];
       const [, fx, fy] = DIRECTIONS[Math.floor(tick / 7) % DIRECTIONS.length];
-      state = step(state, input(mx, my, fx, fy, tick % 3 === 0));
+      state = step(state, input(state, mx, my, fx, fy, tick % 3 === 0));
     }
     expect(state.maze).toEqual(game.maze);
   });
@@ -1320,5 +1343,111 @@ describe("2.5 Bullets: a shot hits an entity when it enters a cell of its footpr
     }
     expect(hitAt).toBeGreaterThan(0);
     expect(flying).toHaveLength(1);
+  });
+});
+
+describe("3D-12 Interim behaviour: until WP 11, the shot of 2.5 nearest the heading, from the grid position", () => {
+  // The direction is the one of the 8 at round(heading / 45) * 45 mod 360 degrees, with
+  // `Math.round` (a half rounds up); 0 is right, 90 down, 180 left, 270 up (3D-3).
+  const field = createGrid(151, 151, () => "open");
+  const vermazer = { x: 75, y: 75 };
+  const FIRE: InputState = { ...NO_INPUT, fire: true };
+
+  // The one shot fired on the first tick by the Vermazer at `at`, facing `heading` before the
+  // tick and turning by `turn` on it.
+  function firedShot(at: Point, heading: number, turn = 0): Shot {
+    const state = place(field, at);
+    const after = step(
+      { ...state, vermazer: { ...state.vermazer, heading } },
+      { ...FIRE, turn },
+    );
+    expect(after.shots, `heading ${heading}, turn ${turn}`).toHaveLength(1);
+    const [{ x, y, dx, dy }] = after.shots;
+    return { x, y, dx: (dx + 0) as Axis, dy: (dy + 0) as Axis };
+  }
+
+  function expected(at: Point, dx: Axis, dy: Axis): Shot {
+    return { ...wrap(field, spawnFor(at, dx, dy)), dx, dy };
+  }
+
+  it.each([
+    [0, 1, 0],
+    [22, 1, 0],
+    [22.5, 1, 1],
+    [23, 1, 1],
+    [45, 1, 1],
+    [67, 1, 1],
+    [68, 0, 1],
+    [90, 0, 1],
+    [135, -1, 1],
+    [157.5, -1, 0],
+    [180, -1, 0],
+    [202.5, -1, -1],
+    [225, -1, -1],
+    [270, 0, -1],
+    [315, 1, -1],
+    [337, 1, -1],
+    [337.5, 1, 0],
+    [338, 1, 0],
+    [359.9, 1, 0],
+  ] as const)("facing %d degrees, it fires (%d, %d)", (heading, dx, dy) => {
+    expect(firedShot(vermazer, heading)).toEqual(expected(vermazer, dx, dy));
+  });
+
+  it.each([
+    [22, 1, 0],
+    [23, 1, 1],
+    [337, 1, -1],
+    [338, 1, 0],
+  ] as const)(
+    "turned to %d degrees on the tick it fires, it fires (%d, %d): the turn comes first",
+    (to, dx, dy) => {
+      for (const from of [0, 90, 200, 359]) {
+        expect(firedShot(vermazer, from, to - from), `from ${from}`).toEqual(
+          expected(vermazer, dx, dy),
+        );
+      }
+    },
+  );
+
+  it.each([
+    // [where the Vermazer is, its grid position]
+    [
+      { x: 75.4, y: 74.6 },
+      { x: 75, y: 75 },
+    ],
+    [
+      { x: 74.5, y: 75.49 },
+      { x: 75, y: 75 },
+    ],
+    [
+      { x: 75.5, y: 75.5 },
+      { x: 76, y: 76 },
+    ],
+    [
+      { x: 150.5, y: 150.7 },
+      { x: 0, y: 0 },
+    ],
+  ])("at %j it fires from its grid position %j", (at, grid) => {
+    for (const [name, dx, dy] of DIRECTIONS) {
+      expect(firedShot(at, headingOf([dx, dy])), name).toEqual(
+        expected(grid, dx, dy),
+      );
+    }
+  });
+
+  it("does not fire without fire held, whatever the heading and turn", () => {
+    let state = place(field, vermazer);
+    let firing = place(field, vermazer);
+    let fired = 0;
+    for (let tick = 0; tick < 120; tick++) {
+      const keys = { ...NO_INPUT, turn: 7.5, forward: 1 as const };
+      state = step(state, keys);
+      expect(state.shots).toEqual([]);
+      // The same walk with fire held does fire.
+      firing = step(firing, { ...keys, fire: true });
+      fired = Math.max(fired, firing.shots.length);
+    }
+    expect(fired).toBeGreaterThan(0);
   });
 });

@@ -39,7 +39,7 @@ import {
 // Vermazer is out of play, waiting to come back somewhere else. Where a test follows a Mazerat's
 // steps, or measures how it closes in, it stops at the Vermazer's death.
 
-type Axis = InputState["moveX"];
+type Axis = -1 | 0 | 1;
 type Dir = readonly [dx: Axis, dy: Axis];
 type Mazerat = GameState["mazerats"][number];
 type Shot = GameState["mazeratShots"][number];
@@ -231,6 +231,22 @@ function nestBox(p: Point): Box {
 
 function where(p: Point): Point {
   return { x: p.x, y: p.y };
+}
+
+// Spec 3D-3: the Vermazer's grid position, (round(x), round(y)) wrapped into the maze. The
+// rules of 2.4 measure from it, and until WP 06 they also use the footprint there (3D-12).
+function gridAt(maze: Grid, p: Point): Point {
+  return wrapped(maze, { x: Math.round(p.x), y: Math.round(p.y) });
+}
+
+// Spec 3D-3: whether a Vermazer at the exact position p overlaps no wall: the footprints at
+// every whole position it covers part of are open.
+function exactClear(maze: Grid, p: Point): boolean {
+  return [Math.floor(p.x), Math.ceil(p.x)].every((x) =>
+    [Math.floor(p.y), Math.ceil(p.y)].every((y) =>
+      clear(maze, vermazerBox({ x, y })),
+    ),
+  );
 }
 
 function vermazerBox(p: Point): Box {
@@ -619,15 +635,22 @@ describe("2.4 Mazerats: every step follows the rules, in rough grids with nests"
             clear(maze, vermazerBox(q)) && (!lane || Math.abs(q.y - at.y) < 2),
         );
         if (!vermazer) continue;
+        // Spec 3D-3: half the time the Vermazer stands up to 4/9 of a cell off that spot, where
+        // it overlaps no wall; the Mazerat's rules measure from its grid position, the spot.
+        const off = {
+          x: vermazer.x + (draw(9) - 4) / 9,
+          y: vermazer.y + (draw(9) - 4) / 9,
+        };
+        const exact = draw(2) === 0 && exactClear(maze, off) ? off : vermazer;
         const letter = LETTERS[draw(26)];
         const s = mazerat(at, heading, draw(2) === 0 ? 1 : -1);
         const rng = createRng(draw(2 ** 30));
         const accuracy = ACCURACY[LETTERS.indexOf(letter)];
         const a = predict(maze, nests, vermazer, s, rng, accuracy, list);
 
-        const state = arena(maze, vermazer, [s], nests, `${letter}1`, rng);
+        const state = arena(maze, exact, [s], nests, `${letter}1`, rng);
         const after = step(state, NO_INPUT);
-        const what = `case ${n}: ${letter}, Mazerat at ${at.x},${at.y} going ${s.dx},${s.dy} sense ${s.turn}, Vermazer at ${vermazer.x},${vermazer.y}, ${a.kind.join(" ")}`;
+        const what = `case ${n}: ${letter}, Mazerat at ${at.x},${at.y} going ${s.dx},${s.dy} sense ${s.turn}, Vermazer at ${exact.x},${exact.y}, ${a.kind.join(" ")}`;
         if (after.mazerats.length !== 1) {
           // A nest spawned; its draws would mix with the Mazerat's.
           continue;
@@ -719,30 +742,22 @@ describe("2.4 Mazerats: every step follows the rules, in rough grids with nests"
 
 // --- Whole games ---------------------------------------------------------------------------
 
-function input(
-  moveX: Axis,
-  moveY: Axis,
-  fireX: Axis,
-  fireY: Axis,
-  fast = false,
-): InputState {
-  return { ...NO_INPUT, moveX, moveY, fireX, fireY, fast };
-}
-
-// A fixed input log: random movement, Space and fire keys every 5 to 40 ticks.
+// A fixed input log: random movement, turns, Space and fire every 5 to 40 ticks (3D-3).
 function inputLog(seed: number, ticks: number): InputState[] {
   const draw = drawer(seed);
   const log: InputState[] = [];
   while (log.length < ticks) {
-    const keys = input(
-      AXES[draw(3)],
-      AXES[draw(3)],
-      AXES[draw(3)],
-      AXES[draw(3)],
-      draw(4) === 0,
-    );
+    const keys: InputState = {
+      ...NO_INPUT,
+      forward: AXES[draw(3)],
+      strafe: AXES[draw(3)],
+      fire: draw(9) > 0,
+      fast: draw(4) === 0,
+    };
+    // Spec 3D-3: a turn of a multiple of 22.5 degrees, on the last tick of the spell.
+    const turn = (draw(17) - 8) * 22.5;
     for (let i = 5 + draw(36); i > 0 && log.length < ticks; i--) {
-      log.push(keys);
+      log.push(i === 1 ? { ...keys, turn } : keys);
     }
   }
   return log;
@@ -850,7 +865,11 @@ function watch(maze: Grid, max: number): Watch {
           else w.stayed++;
           if (
             before.respawn === 0 &&
-            overlaps(maze, shotBox(s), vermazerBox(before.vermazer))
+            overlaps(
+              maze,
+              shotBox(s),
+              vermazerBox(gridAt(maze, before.vermazer)),
+            )
           ) {
             report(`${k} flew on through the Vermazer`);
           }
@@ -870,8 +889,16 @@ function watch(maze: Grid, max: number): Watch {
         if (before.respawn !== 0 || kept.has(i)) continue;
         const next = { x: s.x + s.dx, y: s.y + s.dy };
         if (
-          overlaps(maze, shotBox(s), vermazerBox(before.vermazer)) ||
-          overlaps(maze, shotBox(next), vermazerBox(before.vermazer))
+          overlaps(
+            maze,
+            shotBox(s),
+            vermazerBox(gridAt(maze, before.vermazer)),
+          ) ||
+          overlaps(
+            maze,
+            shotBox(next),
+            vermazerBox(gridAt(maze, before.vermazer)),
+          )
         ) {
           w.reachedVermazer++;
         }
