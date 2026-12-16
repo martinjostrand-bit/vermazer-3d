@@ -84,7 +84,7 @@ export function createMazerat(
 
 // Spec 2.4 and 4.3: every Mazerat whose wait is over steps and may fire, in the order they
 // appeared. `nests` block them, and `vermazer` is where the Vermazer is after this tick's move.
-// Returns the Mazerats, the shots they fired and the identities of the Mazerats that fired them.
+// Returns the Mazerats and the shots they fired.
 export function stepMazerats(
   maze: Grid,
   start: Rng,
@@ -92,23 +92,19 @@ export function stepMazerats(
   mazerats: readonly Mazerat[],
   vermazer: Point,
   accuracy: number,
-): { rng: Rng; mazerats: Mazerat[]; shots: Shot[]; fired: number[] } {
+): { rng: Rng; mazerats: Mazerat[]; shots: Shot[] } {
   let rng = start;
   const shots: Shot[] = [];
-  const fired: number[] = [];
   const next = mazerats.map((mazerat) => {
     if (mazerat.wait > 0) return { ...mazerat, wait: mazerat.wait - 1 };
     let moved: Mazerat;
     let shot: Shot | undefined;
     [moved, rng] = moveMazerat(maze, rng, nests, mazerat, vermazer);
     [shot, rng] = aimAndFire(maze, rng, moved, vermazer, accuracy);
-    if (shot !== undefined) {
-      shots.push(shot);
-      fired.push(mazerat.id);
-    }
+    if (shot !== undefined) shots.push(shot);
     return moved;
   });
-  return { rng, mazerats: next, shots, fired };
+  return { rng, mazerats: next, shots };
 }
 
 // Spec 2.4: one step. It keeps its direction on the keep chance if that way is open;
