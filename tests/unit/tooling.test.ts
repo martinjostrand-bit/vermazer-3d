@@ -60,3 +60,12 @@ describe("5.5 Version in one place", () => {
     expect(__APP_VERSION__).toBe(pkg.version);
   });
 });
+
+describe("3D-11 Stack: Three.js is the one runtime dependency", () => {
+  it("lists three, and nothing else, in package.json dependencies", () => {
+    const pkg = JSON.parse(readFileSync("package.json", "utf8")) as {
+      dependencies?: Record<string, string>;
+    };
+    expect(Object.keys(pkg.dependencies ?? {})).toEqual(["three"]);
+  });
+});
