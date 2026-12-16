@@ -1,5 +1,5 @@
 import { overlaps, wrap, type Box, type Grid, type Point } from "./grid";
-import { vermazerBox } from "./vermazer";
+import { gridPosition, vermazerBox } from "./vermazer";
 import { nextFloat, type Rng } from "./rng";
 import {
   canStep,
@@ -67,9 +67,11 @@ export function ghostFrom(maze: Grid, mazerat: Mazerat, id: number): Ghost {
 }
 
 // Spec 2.4 and 4.3: every ghost whose wait is over steps, in the order they appeared. `nests`
-// block them, and so does the Vermazer at `vermazer` while `inPlay`; while it is out of play they
-// head for where it died. Returns the ghosts and the index of the one that burst, killing the
-// Vermazer, or -1. After a burst the Vermazer is out of play for the ghosts that step later.
+// block them, and so does the Vermazer's exact footprint at `vermazer`, its real position, while
+// `inPlay`; while it is out of play they head for where it died. Spec 3D-3: they measure their
+// distances and the direction to it from its grid position. Returns the ghosts and the index of
+// the one that burst, killing the Vermazer, or -1. After a burst the Vermazer is out of play for
+// the ghosts that step later.
 export function stepGhosts(
   maze: Grid,
   start: Rng,
@@ -107,7 +109,9 @@ export function stepGhosts(
 // Vermazer on a diagonal may burst (undefined); otherwise it tries a candidate from the distances
 // X and Y and the direction P to the Vermazer, and if that is blocked it draws a random
 // direction, turning straight mode on when the Vermazer is far. From there, and in straight
-// mode, it turns one-eighth at a time in its own sense until a way is open.
+// mode, it turns one-eighth at a time in its own sense until a way is open. X, Y and P are
+// measured from the grid position of `vermazer`, and "next to" means overlapping its exact
+// footprint (3D-3).
 function moveGhost(
   maze: Grid,
   start: Rng,
@@ -140,7 +144,8 @@ function moveGhost(
   let dir = directionIndex(ghost.dx, ghost.dy);
   let straight = ghost.straight;
   if (!straight) {
-    const { dir: p, dx, dy } = toward(maze, ghost, vermazer);
+    const at = gridPosition(maze, vermazer);
+    const { dir: p, dx, dy } = toward(maze, ghost, at);
     const X = Math.floor(Math.abs(dx) / 2);
     const Y = Math.floor(Math.abs(dy) / 2);
     const diagonal = p % 2 === 1;
