@@ -1,0 +1,148 @@
+import { describe, expect, it } from "vitest";
+import { createGrid } from "../../src/core/grid";
+import {
+  createGame,
+  NO_INPUT,
+  type GameState,
+  type InputState,
+} from "../../src/core/state";
+// Spec 2.7: these tests go on after a level is cleared; see play-on.ts.
+import { playOn as step } from "../play-on";
+
+// Spec 3D-11 (Modules), 3D-12.1 WP 04 and 3D-14: the view-only data that only the 2D view used
+// leaves `core/`: the direction of the last shot the Vermazer fired (where the 2D Vermazer's
+// pupils looked, `state.aim`) and which Mazerats fired on a tick (whose mouths opened,
+// `state.fired`). The game state has neither field, in a new game or after any tick.
+//
+// The view-only data that the 3D view uses stays (3D-11): the identities of Mazerats and ghosts
+// (`state.nextId`, each Mazerat's `id`), the bursts (`state.bursts`), the Vermazer shot count
+// (`state.shotsFired`) and the slides (`state.motion`). The tests check that these are still
+// there, so that the removal takes only the two 2D-only fields.
+//
+// With nothing left of the last firing direction, two games that differ only in which way the
+// Vermazer's last shot went are the same game once that shot is gone.
+
+type Axis = InputState["fireX"];
+type Dir = readonly [dx: Axis, dy: Axis];
+
+const EIGHT: [name: string, d: Dir][] = [
+  ["up", [0, -1]],
+  ["up-right", [1, -1]],
+  ["right", [1, 0]],
+  ["down-right", [1, 1]],
+  ["down", [0, 1]],
+  ["down-left", [-1, 1]],
+  ["left", [-1, 0]],
+  ["up-left", [-1, -1]],
+];
+
+const FIRE_TICKS = 13; // ticks from one shot to the next, at least (2.5)
+
+// The two 2D-only fields (3D-11, Modules).
+const LAST_SHOT_DIRECTION = "aim";
+const MAZERATS_THAT_FIRED = "fired";
+
+// The view-only data the 3D view uses, which stays (3D-11, Modules).
+const KEPT = ["nextId", "bursts", "shotsFired", "motion"] as const;
+
+function fire([fireX, fireY]: Dir): InputState {
+  return { ...NO_INPUT, fireX, fireY };
+}
+
+function steps(state: GameState, input: InputState, ticks: number) {
+  let current = state;
+  for (let t = 0; t < ticks; t++) current = step(current, input);
+  return current;
+}
+
+// A new game, without nests, in a field 64 x 48 whose only walls are column 0 and row 0. The
+// maze wraps (2.1), so every shot the Vermazer fires, straight or diagonal, reaches a wall and
+// disappears within 150 ticks (at least 36 cells/s, 2.5). At A1 diagonal shots do not bounce
+// (2.6).
+function boxed(): GameState {
+  return {
+    ...createGame(1),
+    maze: createGrid(64, 48, ({ x, y }) =>
+      x === 0 || y === 0 ? "wall" : "open",
+    ),
+    nests: [],
+  };
+}
+
+function expectNoTwoDFields(state: GameState, what: string): void {
+  for (const field of KEPT) {
+    expect(state, `${what}: keeps ${field}`).toHaveProperty(field);
+  }
+  expect(state, what).not.toHaveProperty(LAST_SHOT_DIRECTION);
+  expect(state, what).not.toHaveProperty(MAZERATS_THAT_FIRED);
+}
+
+describe("3D-11 Modules: the game state no longer keeps the 2D-only view data", () => {
+  it.each([
+    [0, "A1"],
+    [1, "A1"],
+    [42, "M5"],
+    [2026, "Z9"],
+    [2 ** 32 - 1, "C3"],
+  ])(
+    "a new game (seed %d, %s) has neither the last firing direction nor the Mazerats that fired",
+    (seed, skill) => {
+      expectNoTwoDFields(createGame(seed, skill), "new game");
+    },
+  );
+
+  it("a game in which the Vermazer fires in each of the 8 directions never keeps the last firing direction", () => {
+    let state = boxed();
+    for (const [name, d] of EIGHT) {
+      const before = state.shotsFired;
+      state = step(state, fire(d));
+      // Guard: a shot was fired, and it is still numbered (3D-11: the shot count stays).
+      expect(state.shotsFired, `firing ${name}`).toBe(before + 1);
+      expect(
+        state.shots.map((s) => s.number),
+        `firing ${name}`,
+      ).toContain(before + 1);
+      expectNoTwoDFields(state, `after firing ${name}`);
+      for (let t = 1; t < FIRE_TICKS; t++) {
+        state = step(state, NO_INPUT);
+        expectNoTwoDFields(state, `${t} ticks after firing ${name}`);
+      }
+    }
+  });
+
+  it("once its shot is gone, the game is the same whichever way the Vermazer fired it", () => {
+    const after = EIGHT.map(([name, d]) => {
+      const fired = step(boxed(), fire(d));
+      // Guard: a shot was fired...
+      expect(fired.shots, `firing ${name}`).toHaveLength(1);
+      const gone = steps(fired, NO_INPUT, 200);
+      // ...and it hit a wall and is gone.
+      expect(gone.shots, `firing ${name}`).toEqual([]);
+      return [name, gone] as const;
+    });
+    const [, first] = after[0];
+    for (const [name, state] of after.slice(1)) {
+      expect(state, `fired ${name} and fired ${EIGHT[0][0]}`).toEqual(first);
+    }
+  });
+
+  it("a game in which Mazerats fire never keeps which Mazerats fired, and keeps their identities", () => {
+    // A whole game at A9, the Vermazer standing still with lives enough to play on, until
+    // Mazerats' shots have appeared on 20 ticks.
+    let state: GameState = { ...createGame(3, "A9"), lives: 1000 };
+    expectNoTwoDFields(state, "tick 0");
+    let firingTicks = 0;
+    for (let tick = 1; tick <= 20_000 && firingTicks < 20; tick++) {
+      const before = state;
+      state = step(state, NO_INPUT);
+      // A Mazerat's shot appeared on this tick at least when there are more in flight.
+      if (state.mazeratShots.length > before.mazeratShots.length) firingTicks++;
+      expectNoTwoDFields(state, `tick ${tick}`);
+      for (const m of state.mazerats) {
+        expect(m, `tick ${tick}: a Mazerat's identity`).toHaveProperty("id");
+      }
+    }
+    // Guard: Mazerats fired on many ticks, so each of those ticks was checked.
+    expect(firingTicks).toBeGreaterThanOrEqual(20);
+  });
+});
