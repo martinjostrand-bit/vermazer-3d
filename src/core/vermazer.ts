@@ -33,12 +33,13 @@ export function gridPosition(maze: Grid, vermazer: Point): Point {
 
 // Spec 3D-3: the heading turns by `turn`, then the Vermazer moves by the move vector one axis at
 // a time, x first, stopping flush against a wall its footprint would overlap on that axis, and
-// wraps around the edges.
+// wraps around the edges. `touched` says whether the footprint would have overlapped a wall on
+// either axis.
 export function moveVermazer(
   maze: Grid,
   vermazer: Vermazer,
   input: InputState,
-): Vermazer {
+): { vermazer: Vermazer; touched: boolean } {
   const heading = turned(vermazer.heading, input.turn);
   const ahead = (heading * Math.PI) / 180;
   const right = ((heading + 90) * Math.PI) / 180;
@@ -55,14 +56,17 @@ export function moveVermazer(
     vx * speed,
     (c) => !fits(maze, { x: c, y: rows.at, width: 1, height: rows.length }),
   );
-  const columns = span(x);
+  const columns = span(x.to);
   const y = moveAxis(
     vermazer.y,
     vy * speed,
     (r) =>
       !fits(maze, { x: columns.at, y: r, width: columns.length, height: 1 }),
   );
-  return { ...wrap(maze, { x, y }), heading };
+  return {
+    vermazer: { ...wrap(maze, { x: x.to, y: y.to }), heading },
+    touched: x.touched || y.touched,
+  };
 }
 
 // Spec 3D-3: (heading + turn) mod 360. A sum just below 0 gives 360 once 360 is added, which the
@@ -73,24 +77,25 @@ function turned(heading: number, turn: number): number {
 
 // Spec 3D-3: one axis of the move, from `from` by `v`. `wallOn(line)` says whether the
 // footprint has a wall cell on that line of the axis. The footprint stops flush against
-// the nearest such line it newly covers: line - 4 moving up the axis, line + 1 moving down it.
+// the nearest such line it newly covers: line - 4 moving up the axis, line + 1 moving down it,
+// and has then touched it.
 function moveAxis(
   from: number,
   v: number,
   wallOn: (line: number) => boolean,
-): number {
+): { to: number; touched: boolean } {
   const to = from + v;
   if (v > 0) {
     const last = Math.ceil(to + VERMAZER_SIZE) - 1;
     for (let c = Math.ceil(from + VERMAZER_SIZE); c <= last; c++) {
-      if (wallOn(c)) return c - VERMAZER_SIZE;
+      if (wallOn(c)) return { to: c - VERMAZER_SIZE, touched: true };
     }
   } else if (v < 0) {
     for (let c = Math.floor(from) - 1; c >= Math.floor(to); c--) {
-      if (wallOn(c)) return c + 1;
+      if (wallOn(c)) return { to: c + 1, touched: true };
     }
   }
-  return to;
+  return { to, touched: false };
 }
 
 // Spec 3D-3: the lines of cells a footprint from `start` shares an area with on one axis: the

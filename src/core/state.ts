@@ -221,11 +221,11 @@ export function createGame(
 // nothing before it, kills it at once. A Mazerat's shot does not damage a nest when the letter
 // makes nests resist it. With ghosts on, a Mazerat hit only on its spear half leaves a ghost on
 // its face half. The nests that are due spawn their Mazerats, the Vermazer in play turns and
-// moves (3D-3; until WP 07 deadly walls block it like other walls, 3D-12), the Mazerats step and
-// fire, and the ghosts step and may burst, each in the order they appeared; a Mazerat that
-// touches the Vermazer in play after it moves or after the Mazerats step kills it, and so does a
-// ghost that bursts. Shots, Mazerats and ghosts reach or touch the Vermazer by its exact
-// footprint (3D-3). A Vermazer due to come back does so once the ghosts have stepped. While
+// moves (3D-3; with deadly walls on, touching a wall kills it where it stood, turned), the
+// Mazerats step and fire, and the ghosts step and may burst, each in the order they appeared; a
+// Mazerat that touches the Vermazer in play after it moves or after the Mazerats step kills it,
+// and so does a ghost that bursts. Shots, Mazerats and ghosts reach or touch the Vermazer by its
+// exact footprint (3D-3). A Vermazer due to come back does so once the ghosts have stepped. While
 // fire is held a new shot appears next to the Vermazer in play, along its heading after the turn,
 // except while fast is held. A new shot stays where it appears until the next tick. The steps of
 // the Mazerats, ghosts and shots are kept for drawing them (3D-6); each new Mazerat and ghost
@@ -265,7 +265,12 @@ export function step(state: GameState, input: InputState): GameState {
   const hits = [...flying.hits, ...enemy.hits];
   // Spec 2.5 and 2.6: the hits that damage nests; a Mazerat's shot does no damage to a nest
   // that resists it.
-  const { bouncing, ghosts: ghostsOn, nestsResist } = features(state.skill);
+  const {
+    bouncing,
+    ghosts: ghostsOn,
+    deadlyWalls,
+    nestsResist,
+  } = features(state.skill);
   const damage = nestsResist ? flying.hits : hits;
   const mazeratHit = (i: number, by = hits): boolean =>
     by.includes(firstMazerat + 2 * i) || by.includes(firstMazerat + 2 * i + 1);
@@ -299,11 +304,20 @@ export function step(state: GameState, input: InputState): GameState {
     state.nextId + newGhosts.length,
   );
   const shotDown = hits.includes(targets.length);
-  // Spec 3D-12 (until WP 07): deadly walls block the Vermazer like ordinary walls.
-  const inPlay = state.respawn === 0 && !shotDown;
-  const moved = inPlay
-    ? moveVermazer(maze, state.vermazer, input)
-    : state.vermazer;
+  const move =
+    state.respawn === 0 && !shotDown
+      ? moveVermazer(maze, state.vermazer, input)
+      : undefined;
+  // Spec 3D-3: with deadly walls on, a Vermazer that touches a wall dies where it stood, turned,
+  // and is out of play for the rest of the tick.
+  const walled = deadlyWalls && move?.touched === true;
+  const inPlay = move !== undefined && !walled;
+  const moved =
+    move === undefined
+      ? state.vermazer
+      : walled
+        ? { ...state.vermazer, heading: move.vermazer.heading }
+        : move.vermazer;
   // Spec 3D-3: the Mazerats measure from the grid position, and touch the exact footprint.
   const touches = (all: readonly Mazerat[]) =>
     inPlay &&
@@ -351,7 +365,7 @@ export function step(state: GameState, input: InputState): GameState {
     mazerats.length === 0 &&
     stepped.ghosts.length === 0;
   const life =
-    shotDown || touched || stepped.burst >= 0
+    shotDown || walled || touched || stepped.burst >= 0
       ? {
           vermazer: moved,
           lives: Math.max(0, state.lives - 1),
