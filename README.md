@@ -10,6 +10,8 @@ Vermazer 3D is a first-person browser maze shooter: the rules of [Vermaze 82](ht
 
 - Node 24 (see `.nvmrc`)
 
+Three.js is the game's one runtime dependency: the 3D renderer that SPEC.md 3D-6 and 3D-11 name.
+
 ## Run, check, test, build
 
 ```sh
@@ -21,7 +23,7 @@ npm run build     # production build to dist/
 npm run test:e2e  # build, then Playwright tests in Chromium, Firefox and WebKit
 ```
 
-Install the Playwright browsers once with `npx playwright install`.
+Install the Playwright browsers once with `npx playwright install`. On Linux, Firefox runs headed to have WebGL, so `npm run test:e2e` needs a display, or `xvfb-run` (from xvfb) to make one; `npx playwright install --with-deps` installs it.
 
 `npm test` fails if line coverage of `src/core/` is below 90 %. ESLint forbids `Math.random` and `Date.now` in `src/core/`, so the game stays deterministic.
 
@@ -50,6 +52,7 @@ To roll back: `npx wrangler rollback`, or Cloudflare dashboard → Worker → **
 | `tests/unit/`       | Unit tests                                                 |
 | `tests/sim/`        | Headless whole-game simulations                            |
 | `tests/e2e/`        | Playwright tests                                           |
+| `scripts/e2e.js`    | Runs the Playwright tests, in a virtual display if needed  |
 | `.github/`          | Workflows and Dependabot                                   |
 | `SPEC.md`           | Specification                                              |
 | `VERMAZE82-SPEC.md` | Frozen copy of the Vermaze 82 specification, for its rules |

@@ -12,7 +12,7 @@
     "build": "vite build",
     "check": "tsc --noEmit && eslint . --max-warnings 0 && prettier --check .",
     "test": "vitest run --coverage",
-    "test:e2e": "vite build && playwright test"
+    "test:e2e": "vite build && node scripts/e2e.js"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
