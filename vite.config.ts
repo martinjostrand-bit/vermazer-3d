@@ -8,6 +8,8 @@ const { version } = JSON.parse(readFileSync("package.json", "utf8")) as {
 
 export default defineConfig({
   define: { __APP_VERSION__: JSON.stringify(version) },
+  // Spec 3D-11: Three.js, the one runtime dependency, is about 550 kB minified on its own.
+  build: { chunkSizeWarningLimit: 600 },
   test: {
     include: ["tests/unit/**/*.test.ts", "tests/sim/**/*.test.ts"],
     coverage: {
