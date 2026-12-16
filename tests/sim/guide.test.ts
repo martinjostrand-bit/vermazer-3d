@@ -59,14 +59,6 @@ function roomAt(p: Point): Room {
   return roomOfCell({ x: p.x + 2, y: p.y + 2 });
 }
 
-// Spec 3D-3: whether the cell 2 right and 2 down from the Vermazer's exact position, rounded
-// down, is in the same room as that from its grid position (round(x), round(y)).
-function sameRoomAsGrid(p: Point): boolean {
-  const exact = roomAt({ x: Math.floor(p.x), y: Math.floor(p.y) });
-  const grid = roomAt({ x: Math.round(p.x), y: Math.round(p.y) });
-  return key(exact) === key(grid);
-}
-
 // The joins of a maze, and the number of joins to each room from a room, kept once worked out.
 interface Rooms {
   readonly joins: Map<string, Room[]>;
@@ -292,9 +284,8 @@ describe("6.2 Invariants: the maze guide", () => {
         }
         const input = keysFor(state.vermazer.heading, dir, [dir[1], dir[0]]);
         state = step(state, tick % 300 < 200 ? input : NO_INPUT);
-        // Spec 3D-7: the guide uses the room of the grid position (WP 06). Until then, the
-        // ticks on which the Vermazer's exact position is in another room are not checked.
-        if (!sameRoomAsGrid(state.vermazer)) continue;
+        // Spec 3D-7: the guide uses the room of the grid position, also on the ticks on which
+        // the Vermazer's exact position is in another room (WP 06).
         if (checkGuide(state, rooms, `seed ${seed} ${skill} tick ${tick}`)) {
           guides++;
         }

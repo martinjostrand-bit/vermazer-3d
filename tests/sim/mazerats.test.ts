@@ -186,7 +186,9 @@ function clear(maze: Grid, box: Box): boolean {
   return cells(box).every((c) => cellAt(maze, c) === "open");
 }
 
-// Whether two boxes share a cell, with wrap-around.
+// Whether two boxes share an area greater than zero, with wrap-around (3D-3): for boxes on
+// whole cells, whether they share a cell. A shot is on the Vermazer when it overlaps its exact
+// footprint at its real position (WP 06).
 function overlaps(maze: Grid, a: Box, b: Box): boolean {
   return (
     spans(a.x, a.width, b.x, b.width, maze.width) &&
@@ -231,12 +233,6 @@ function nestBox(p: Point): Box {
 
 function where(p: Point): Point {
   return { x: p.x, y: p.y };
-}
-
-// Spec 3D-3: the Vermazer's grid position, (round(x), round(y)) wrapped into the maze. The
-// rules of 2.4 measure from it, and until WP 06 they also use the footprint there (3D-12).
-function gridAt(maze: Grid, p: Point): Point {
-  return wrapped(maze, { x: Math.round(p.x), y: Math.round(p.y) });
 }
 
 // Spec 3D-3: whether a Vermazer at the exact position p overlaps no wall: the footprints at
@@ -865,11 +861,7 @@ function watch(maze: Grid, max: number): Watch {
           else w.stayed++;
           if (
             before.respawn === 0 &&
-            overlaps(
-              maze,
-              shotBox(s),
-              vermazerBox(gridAt(maze, before.vermazer)),
-            )
+            overlaps(maze, shotBox(s), vermazerBox(before.vermazer))
           ) {
             report(`${k} flew on through the Vermazer`);
           }
@@ -889,16 +881,8 @@ function watch(maze: Grid, max: number): Watch {
         if (before.respawn !== 0 || kept.has(i)) continue;
         const next = { x: s.x + s.dx, y: s.y + s.dy };
         if (
-          overlaps(
-            maze,
-            shotBox(s),
-            vermazerBox(gridAt(maze, before.vermazer)),
-          ) ||
-          overlaps(
-            maze,
-            shotBox(next),
-            vermazerBox(gridAt(maze, before.vermazer)),
-          )
+          overlaps(maze, shotBox(s), vermazerBox(before.vermazer)) ||
+          overlaps(maze, shotBox(next), vermazerBox(before.vermazer))
         ) {
           w.reachedVermazer++;
         }

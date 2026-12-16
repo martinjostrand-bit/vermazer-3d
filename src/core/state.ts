@@ -224,7 +224,8 @@ export function createGame(
 // moves (3D-3; until WP 07 deadly walls block it like other walls, 3D-12), the Mazerats step and
 // fire, and the ghosts step and may burst, each in the order they appeared; a Mazerat that
 // touches the Vermazer in play after it moves or after the Mazerats step kills it, and so does a
-// ghost that bursts. A Vermazer due to come back does so once the ghosts have stepped. While
+// ghost that bursts. Shots, Mazerats and ghosts reach or touch the Vermazer by its exact
+// footprint (3D-3). A Vermazer due to come back does so once the ghosts have stepped. While
 // fire is held a new shot appears next to the Vermazer in play, along its heading after the turn,
 // except while fast is held. A new shot stays where it appears until the next tick. The steps of
 // the Mazerats, ghosts and shots are kept for drawing them (3D-6); each new Mazerat and ghost
@@ -248,11 +249,8 @@ export function step(state: GameState, input: InputState): GameState {
     ...state.mazerats.flatMap(halves),
     ...state.ghosts.map(ghostBox),
   ];
-  // Spec 3D-12 (until WP 06): the Vermazer is hit by its footprint at its grid position.
-  const vermazer =
-    state.respawn === 0
-      ? [vermazerBox(gridPosition(maze, state.vermazer))]
-      : [];
+  // Spec 3D-3: the Vermazer is hit by its exact footprint.
+  const vermazer = state.respawn === 0 ? [vermazerBox(state.vermazer)] : [];
   const flying = flyShots(
     maze,
     state.shots,
@@ -306,11 +304,10 @@ export function step(state: GameState, input: InputState): GameState {
   const moved = inPlay
     ? moveVermazer(maze, state.vermazer, input)
     : state.vermazer;
-  // Spec 3D-3: the Mazerats and ghosts measure from the grid position, and until WP 06
-  // (3D-12) they touch or are blocked by the footprint there.
-  const at = gridPosition(maze, moved);
+  // Spec 3D-3: the Mazerats measure from the grid position, and touch the exact footprint.
   const touches = (all: readonly Mazerat[]) =>
-    inPlay && all.some((s) => overlaps(maze, mazeratBox(s), vermazerBox(at)));
+    inPlay &&
+    all.some((s) => overlaps(maze, mazeratBox(s), vermazerBox(moved)));
   const touchedFirst = touches(spawned.mazerats);
   const nests = spawned.nests.map(nestBox);
   const fired = stepMazerats(
@@ -318,7 +315,7 @@ export function step(state: GameState, input: InputState): GameState {
     spawned.rng,
     nests,
     spawned.mazerats,
-    at,
+    gridPosition(maze, moved),
     accuracy(state.skill),
   );
   const { mazerats } = fired;
@@ -328,7 +325,7 @@ export function step(state: GameState, input: InputState): GameState {
     fired.rng,
     nests,
     ghosts,
-    at,
+    moved,
     inPlay && !touched,
     burstChance(state.skill),
   );
