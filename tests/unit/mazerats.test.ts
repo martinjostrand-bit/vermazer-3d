@@ -1,12 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createGrid, type Grid, type Point } from "../../src/core/grid";
 import { createRng, nextFloat, type Rng } from "../../src/core/rng";
-import {
-  createGame,
-  NO_INPUT,
-  type GameState,
-  type InputState,
-} from "../../src/core/state";
+import { createGame, NO_INPUT, type GameState } from "../../src/core/state";
 // Spec 2.7 (WP 13): these tests go on after a level is cleared; see play-on.ts.
 import { playOn as step } from "../play-on";
 
@@ -38,8 +33,13 @@ import { playOn as step } from "../play-on";
 // Spec 2.2 and 9.1 WP 11: a Mazerat's shot that reaches the Vermazer, and a Mazerat that touches it,
 // kill the Vermazer: `state.lives` goes down by one and `state.respawn` is above 0 while the
 // Vermazer waits to come back (tests/unit/death.test.ts checks this in full).
+//
+// Spec 3D-3 and 3D-12 (WP 05): the Vermazer's position is real; every distance and direction
+// to it in 2.4 is measured from its grid position (round(x), round(y)), with `Math.round` and
+// wrap-around. It moves by forward, strafe and turn, 1/3 cell per tick, and until WP 11 fires
+// the shot of 2.5 nearest its heading. In the tests' arenas it faces right (heading 0).
 
-type Axis = InputState["moveX"];
+type Axis = -1 | 0 | 1;
 type Dir = readonly [dx: Axis, dy: Axis];
 type Mazerat = GameState["mazerats"][number];
 type Shot = GameState["mazeratShots"][number];
@@ -303,7 +303,12 @@ function arena(setup: Setup): GameState {
   return {
     ...game,
     maze: setup.maze,
-    vermazer: { ...game.vermazer, x: setup.vermazer.x, y: setup.vermazer.y },
+    vermazer: {
+      ...game.vermazer,
+      x: setup.vermazer.x,
+      y: setup.vermazer.y,
+      heading: 0,
+    },
     nests: (setup.nests ?? []).map((h) => ({
       ...nest,
       x: h.x,
@@ -704,19 +709,103 @@ describe("2.4 Mazerats: the direction to the Vermazer, with wrap-around", () => 
   });
 
   it("is measured to where the Vermazer is after it moved this tick (4.3 order)", () => {
-    // The Vermazer is one column right of the Mazerat, far above: up. Moving right this tick,
-    // it is two columns right: up-right.
+    // The Vermazer is at S.x + 1.4, its grid position one column right of the Mazerat, far
+    // above: up. Moving right 1/3 cell this tick (3D-3), its grid position is two columns
+    // right: up-right.
     const state = arena({
       maze: field,
-      vermazer: { x: S.x + 1, y: S.y - 20 },
+      vermazer: { x: S.x + 1.4, y: S.y - 20 },
       mazerats: [mazerat(S, LEFT)],
       rng: rngIn(LEAVES, TOWARD, ANY),
     });
     const still = step(state, NO_INPUT);
     expect(name(dirOf(still.mazerats[0]))).toBe("up");
-    const moving = step(state, { ...NO_INPUT, moveX: 1 });
-    expect(moving.vermazer.x).toBe(S.x + 2);
+    const moving = step(state, { ...NO_INPUT, forward: 1 });
+    expect(moving.vermazer.x).toBeCloseTo(S.x + 1.4 + 1 / 3, 9);
     expect(name(dirOf(moving.mazerats[0]))).toBe("up-right");
+  });
+});
+
+describe("3D-3 Position and heading: Mazerats measure from the Vermazer's grid position", () => {
+  // The grid position is (round(x), round(y)) with `Math.round`, which rounds a half up, and
+  // wrap-around. As above, the keep chance and the random-turn chance fail, so the Mazerat at S
+  // takes the direction to the Vermazer (2.4) and steps that way in the open field.
+  function heading(vermazer: Point, respawn = 0): string {
+    const state = {
+      ...arena({
+        maze: field,
+        vermazer,
+        mazerats: [mazerat(S, LEFT)],
+        rng: rngIn(LEAVES, TOWARD, ANY),
+      }),
+      respawn,
+    };
+    const after = step(state, NO_INPUT);
+    expect(where(after.mazerats[0])).toEqual(
+      plus(field, S, dirOf(after.mazerats[0])),
+    );
+    return name(dirOf(after.mazerats[0]));
+  }
+
+  it.each([
+    // |dx| < 2 gives up or down; from |dx| = 2 on, a diagonal (2.4).
+    [1.49, -20, "up"],
+    [1.5, -20, "up-right"],
+    [1.99, -20, "up-right"],
+    [-1.5, -20, "up"],
+    [-1.51, -20, "up-left"],
+    [0.6, 20, "down"],
+    [-1.6, 20, "down-left"],
+    // |dy| < 2 gives left or right; from |dy| = 2 on, a diagonal.
+    [20, 1.49, "right"],
+    [20, 1.5, "down-right"],
+    [-20, -1.5, "left"],
+    [-20, -1.51, "up-left"],
+    [-20, 1.7, "down-left"],
+  ])(
+    "the Vermazer at dx %d, dy %d from the Mazerat: %s",
+    (dx, dy, expected) => {
+      expect(heading({ x: S.x + dx, y: S.y + dy })).toBe(expected);
+    },
+  );
+
+  it("measures to the grid position where the Vermazer died while it is out of play", () => {
+    expect(heading({ x: S.x + 1.49, y: S.y - 20 }, 60)).toBe("up");
+    expect(heading({ x: S.x + 1.5, y: S.y - 20 }, 60)).toBe("up-right");
+    expect(heading({ x: S.x + 20, y: S.y + 1.5 }, 60)).toBe("down-right");
+  });
+
+  it("measures the distance D for the fire chance from the grid position", () => {
+    // In a lane, a Mazerat keeps going right and fires right at the Vermazer on its row
+    // (Firing rule 1). At letter A, s = floor(D / 8) is at most 10 up to D = 87 (2.4, 2.6). The
+    // Vermazer 87.49 cells to its right has its grid position 87 cells away: it draws the fire
+    // chance and fires. At 87.5 the grid position is 88 cells away: s = 11, no draw, no shot.
+    const lane = grid(1600, 8);
+    const from = { x: 100, y: 2 };
+    const moved = { x: 101, y: 2 };
+    const rng = rngIn(KEEPS, SURE);
+    const fire = (dx: number, dy = 0) =>
+      step(
+        arena({
+          maze: lane,
+          vermazer: { x: moved.x + dx, y: moved.y + dy },
+          mazerats: [mazerat(from, RIGHT)],
+          rng,
+        }),
+        NO_INPUT,
+      );
+    const near = fire(87.49, 0.4);
+    expect(near.mazeratShots.map(bare)).toEqual([
+      shot(shotStart(moved, RIGHT), RIGHT),
+    ]);
+    expect(drawsUsed(rng, near.rng)).toBe(2);
+    const far = fire(87.5);
+    expect(far.mazeratShots).toEqual([]);
+    expect(drawsUsed(rng, far.rng)).toBe(1);
+    // Half a row off rounds to a row off: D = 87 + 1.
+    const off = fire(87, 0.5);
+    expect(off.mazeratShots).toEqual([]);
+    expect(drawsUsed(rng, off.rng)).toBe(1);
   });
 });
 
@@ -1293,7 +1382,7 @@ describe("2.4 Mazerats: the PRNG draws are fixed in order and number", () => {
     let state = arena({ maze: field, vermazer: S, rng: createRng(5) });
     const rng = state.rng;
     for (let tick = 0; tick < 100; tick++) {
-      state = step(state, { ...NO_INPUT, moveX: 1, fireY: 1 });
+      state = step(state, { ...NO_INPUT, forward: 1, turn: 3, fire: true });
     }
     expect(state.rng).toEqual(rng);
     expect(state.shots.length).toBeGreaterThan(0);
@@ -1871,7 +1960,8 @@ describe("2.4 Mazerats / 2.5 Bullets: a Mazerat's shot", () => {
       vermazer: { x: 30, y: 50 },
       mazeratShots: [shot({ x: 60, y: 20 }, LEFT)],
     });
-    state = step(state, { ...NO_INPUT, fireY: -1 });
+    // Turned to face up (heading 270), it fires up (3D-12, until WP 11).
+    state = step(state, { ...NO_INPUT, turn: 270, fire: true });
     expect(state.shots).toHaveLength(1);
     let both = 0;
     let crossed = false;
@@ -1904,7 +1994,7 @@ describe("2.4 Mazerats / 2.5 Bullets: one shot from the Vermazer kills a Mazerat
     let state = arena({ maze: field, vermazer, mazerats, rng: keep });
     let passed = false;
     for (let tick = 0; tick < 60; tick++) {
-      state = step(state, tick === 0 ? { ...NO_INPUT, fireX: 1 } : NO_INPUT);
+      state = step(state, tick === 0 ? { ...NO_INPUT, fire: true } : NO_INPUT);
       if (state.shots.some((s) => s.x > 80)) passed = true;
     }
     return { state, passed };

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { cellAt, createGrid, type Grid, type Point } from "../../src/core/grid";
 import { levelBonus } from "../../src/core/score";
+import { aim } from "../aim";
 import {
   createGame,
   NO_INPUT,
@@ -44,7 +45,7 @@ import {
 // its first step on the next tick (2.4); shots move before the Mazerats step (4.3), so a shot next
 // to a Mazerat kills it on the first tick wherever that Mazerat was going.
 
-type Axis = InputState["moveX"];
+type Axis = -1 | 0 | 1;
 type Dir = readonly [dx: Axis, dy: Axis];
 type Nest = GameState["nests"][number];
 type Mazerat = GameState["mazerats"][number];
@@ -95,8 +96,10 @@ function clear(maze: Grid, box: Box): boolean {
   return cells(box).every((c) => cellAt(maze, c) === "open");
 }
 
-function hold(fireX: Axis, fireY: Axis): InputState {
-  return { ...NO_INPUT, fireX, fireY };
+// Spec 3D-12 (until WP 11): turns the Vermazer in `state` to face (dx, dy) and fires, so that
+// the shot of 2.5 goes that way.
+function hold(state: GameState, dx: Axis, dy: Axis): InputState {
+  return aim(state, [dx, dy]);
 }
 
 // A room whose walls are its top row and left column; the grid wraps, so they are also its
@@ -347,7 +350,7 @@ describe("2.7 Levels and scoring: points per event", () => {
     });
     const scores: number[] = [];
     for (let tick = 0; tick < 2 * FIRE_TICKS; tick++) {
-      state = alone(state, hold(1, 0));
+      state = alone(state, hold(state, 1, 0));
       scores.push(state.score);
     }
     expect(state.nests).toHaveLength(1);
@@ -366,7 +369,7 @@ describe("2.7 Levels and scoring: points per event", () => {
       [-1, -1],
     ] as const) {
       for (let t = 0; t < 3 * FIRE_TICKS; t++)
-        state = alone(state, hold(fx, fy));
+        state = alone(state, hold(state, fx, fy));
     }
     for (let t = 0; t < SECOND; t++) state = quiet(state);
     expect(state.shots).toEqual([]);
@@ -816,9 +819,9 @@ describe("2.7 Levels and scoring: cleared exactly when no nest and no Mazerat is
     expect(state.cleared).toBe(true);
     const inputs: InputState[] = [
       NO_INPUT,
-      { ...NO_INPUT, moveX: 1, fireX: 1 },
-      { ...NO_INPUT, moveY: 1, fireY: 1, fast: true },
-      { ...NO_INPUT, moveX: -1, moveY: -1, fireX: -1, fireY: 1 },
+      { ...NO_INPUT, forward: 1, fire: true },
+      { ...NO_INPUT, strafe: 1, turn: 90, fire: true, fast: true },
+      { ...NO_INPUT, forward: -1, strafe: -1, turn: -45, fire: true },
     ];
     for (const [i, input] of inputs.entries()) {
       for (let t = 0; t < 2 * SECOND; t++) {
@@ -841,7 +844,7 @@ describe("2.7 Levels and scoring: cleared exactly when no nest and no Mazerat is
       nests: [{ ...game.nests[0], ...nest, hits: HITS - 1 }],
       mazerats: [],
     };
-    state = step(state, hold(1, 0));
+    state = step(state, hold(state, 1, 0));
     expect(state.cleared).toBe(false);
     expect(state.shots).toHaveLength(1);
     state = step(state, NO_INPUT);
@@ -1064,9 +1067,9 @@ describe("2.7 Levels and scoring: the bonus is given once, when the level is cle
     const score = state.score;
     for (const input of [
       NO_INPUT,
-      hold(1, 0),
-      hold(-1, 1),
-      { ...NO_INPUT, moveX: 1 as const, moveY: 1 as const },
+      { ...NO_INPUT, fire: true },
+      { ...NO_INPUT, turn: 135, fire: true },
+      { ...NO_INPUT, forward: 1 as const, strafe: 1 as const },
     ]) {
       for (let t = 0; t < 3 * SECOND; t++) {
         state = step(state, input);

@@ -16,15 +16,15 @@ import {
 } from "../../src/core/state";
 // Spec 2.7 (WP 13): these tests go on after a level is cleared; see play-on.ts.
 import { playOn as step } from "../play-on";
+import { keysFor } from "../aim";
 
 // Spec 2.2, 2.5, 4.3 and 9.1 WP 08b: speeds.
 //
 // - Logic runs at 60 ticks per second: `TICK_MS` is 1000 / 60, and `advance` runs one
 //   `step(state, input)` per whole tick (4.3).
-// - The Vermazer steps on the first tick a direction is held and the previous wait is over;
-//   after a step it waits 2 more ticks, or 1 if Space was held at that step. So it steps every
-//   3 ticks (20 cells/s), or every 2 with Space (30 cells/s). The wait runs on whether or not a
-//   key is held, and staying put does not use up a step (2.2).
+// - Spec 3D-3 (WP 05): the Vermazer moves 1/3 cell per tick (20 cells/s), or 1/2 with fast
+//   held (30 cells/s); tests/unit/vermazer.test.ts checks this in full. WP 05 removed the 2.2
+//   tests of steps every 3 ticks.
 // - A shot steps one cell on ticks 1, 3, 5, 6, 8, 10, 11, ... after the tick it appears: 3
 //   steps every 5 ticks, 36 cells/s, and it stays put on the ticks between (2.5, v0.25; WP 16c
 //   changed this from one cell per tick). `moveShots` is only called here on shots put
@@ -33,14 +33,18 @@ import { playOn as step } from "../play-on";
 // - A shot fires on any tick a fire key is held and at least 13 ticks have passed since the
 //   last shot; tapping cannot fire faster. A shot whose start position is a wall is not fired
 //   and uses no time. No shot is fired while Space is held, but the 13 ticks run on (2.2, 2.5).
+// - Spec 3D-3 and 3D-12 (WP 05): "a fire key" is fire held, and Space is fast held. The
+//   Vermazer fires along its heading, after this tick's turn, and until WP 11 the shot is the one
+//   of 2.5 nearest its heading. Each tick of a test log says the way the Vermazer faces on it:
+//   `run` turns it back to face right (heading 0) before each tick, so the tick's turn is the
+//   heading it faces (`fire(dx, dy)`: turned to face (dx, dy), with fire held). Movement is
+//   written as a map direction, made of forward and strafe from that heading.
 //
 // Ticks are counted from 1: tick 1 is the first `step` after the start.
 
-type Axis = InputState["moveX"];
+type Axis = -1 | 0 | 1;
 type Direction = [name: string, dx: Axis, dy: Axis];
 
-const STEP_TICKS = 3; // ticks from one step to the next (2.2)
-const FAST_STEP_TICKS = 2; // the same with Space held at the step (2.2)
 const FIRE_TICKS = 13; // ticks from one shot to the next, at least (2.5)
 const TICKS_PER_SECOND = 60; // 4.3
 const VERMAZER = 4; // the Vermazer's footprint is VERMAZER x VERMAZER cells (2.10)
@@ -56,7 +60,6 @@ const DIRECTIONS: Direction[] = [
   ["down-left", -1, 1],
   ["down-right", 1, 1],
 ];
-const DIAGONALS = DIRECTIONS.filter(([, dx, dy]) => dx !== 0 && dy !== 0);
 const MOVES: Direction[] = [["nowhere", 0, 0], ...DIRECTIONS];
 
 function mod(n: number, size: number): number {
@@ -69,6 +72,7 @@ function delta(a: number, b: number, size: number): number {
   return d > size / 2 ? d - size : d;
 }
 
+// The input for a tick on which the Vermazer faces right before it turns (`run`, 3D-3).
 function input(
   moveX: Axis,
   moveY: Axis,
@@ -76,7 +80,7 @@ function input(
   fireY: Axis,
   fast = false,
 ): InputState {
-  return { ...NO_INPUT, moveX, moveY, fireX, fireY, fast };
+  return keysFor(0, [moveX, moveY], [fireX, fireY], fast);
 }
 
 function go(dx: Axis, dy: Axis, fast = false): InputState {
@@ -86,8 +90,6 @@ function go(dx: Axis, dy: Axis, fast = false): InputState {
 function fire(dx: Axis, dy: Axis, fast = false): InputState {
   return input(0, 0, dx, dy, fast);
 }
-
-const SPACE = input(0, 0, 0, 0, true);
 
 function repeat(keys: InputState, ticks: number): InputState[] {
   return new Array<InputState>(ticks).fill(keys);
@@ -138,13 +140,13 @@ function openExcept(width: number, height: number, walls: Point[]): Grid {
 const field = createGrid(301, 301, () => "open");
 const centre = { x: 150, y: 150 };
 
-// The Vermazer alone in `maze`: no nests or Mazerats (WP 09) to stop the shots.
+// The Vermazer alone in `maze`, facing right: no nests or Mazerats (WP 09) to stop the shots.
 function place(maze: Grid, at: Point): GameState {
   const game = createGame(1);
   return {
     ...game,
     maze,
-    vermazer: { ...game.vermazer, x: at.x, y: at.y },
+    vermazer: { ...game.vermazer, x: at.x, y: at.y, heading: 0 },
     nests: [],
     mazerats: [],
   };
@@ -154,27 +156,20 @@ function at(state: GameState): Point {
   return { x: state.vermazer.x, y: state.vermazer.y };
 }
 
-// The state after each tick of the log; states[i] is the state after tick i + 1.
+// The state after each tick of the log; states[i] is the state after tick i + 1. Before each
+// tick the Vermazer is turned back to face right, so that the tick's turn is the heading it
+// faces on the tick.
 function run(start: GameState, log: readonly InputState[]): GameState[] {
   const states: GameState[] = [];
   let state = start;
   for (const keys of log) {
-    state = step(state, keys);
+    state = step(
+      { ...state, vermazer: { ...state.vermazer, heading: 0 } },
+      keys,
+    );
     states.push(state);
   }
   return states;
-}
-
-// The ticks on which the Vermazer left its position.
-function moveTicks(start: GameState, log: readonly InputState[]): number[] {
-  const ticks: number[] = [];
-  let previous = at(start);
-  run(start, log).forEach((state, i) => {
-    const now = at(state);
-    if (now.x !== previous.x || now.y !== previous.y) ticks.push(i + 1);
-    previous = now;
-  });
-  return ticks;
 }
 
 // The ticks on which a new shot appeared. The tests that use this keep every shot clear of
@@ -196,21 +191,6 @@ function fireTicks(start: GameState, log: readonly InputState[]): number[] {
   return ticks;
 }
 
-// The test's own model of 2.2, for a Vermazer with room to move every way: the ticks on which it
-// steps.
-function modelSteps(log: readonly InputState[]): number[] {
-  const ticks: number[] = [];
-  let ready = 1;
-  log.forEach((keys, i) => {
-    const tick = i + 1;
-    if ((keys.moveX !== 0 || keys.moveY !== 0) && tick >= ready) {
-      ticks.push(tick);
-      ready = tick + (keys.fast ? FAST_STEP_TICKS : STEP_TICKS);
-    }
-  });
-  return ticks;
-}
-
 // The test's own model of 2.5: the ticks on which a shot fires. `blocked` says whether a wall
 // is where the shot would start.
 function modelShots(
@@ -221,8 +201,7 @@ function modelShots(
   let ready = 1;
   log.forEach((keys, i) => {
     const tick = i + 1;
-    const held = keys.fireX !== 0 || keys.fireY !== 0;
-    if (held && !keys.fast && tick >= ready && !blocked(keys)) {
+    if (keys.fire && !keys.fast && tick >= ready && !blocked(keys)) {
       ticks.push(tick);
       ready = tick + FIRE_TICKS;
     }
@@ -337,12 +316,14 @@ describe("4.3 Game loop: 60 ticks per second", () => {
     }
   });
 
-  it("in one second of play, the Vermazer moves 20 cells, or 30 with Space", () => {
+  it("in one second of play, the Vermazer moves 20 cells, or 30 with fast held (3D-3)", () => {
     const start = lone();
     const normal = advance(start, RIGHT, 0, 1005).state;
     const fast = advance(start, go(1, 0, true), 0, 1005).state;
-    expect(at(normal)).toEqual({ x: centre.x + 20, y: centre.y });
-    expect(at(fast)).toEqual({ x: centre.x + 30, y: centre.y });
+    expect(normal.vermazer.x).toBeCloseTo(centre.x + 20, 9);
+    expect(normal.vermazer.y).toBe(centre.y);
+    expect(fast.vermazer.x).toBeCloseTo(centre.x + 30, 9);
+    expect(fast.vermazer.y).toBe(centre.y);
   });
 
   it("in one second of holding a fire key, 5 shots are fired (about 4.6 a second)", () => {
@@ -360,187 +341,6 @@ describe("4.3 Game loop: 60 ticks per second", () => {
     expect(flown.shots[0].x).toBe(fired.shots[0].x);
     expect(flown.shots[0].y).toBe(fired.shots[0].y + 36);
   });
-});
-
-describe("2.2 Vermazer: one step every 3 ticks, every 2 with Space", () => {
-  it.each(DIRECTIONS)(
-    "holding %s, it steps on ticks 1, 4, 7, …: 20 cells in 60 ticks",
-    (_name, dx, dy) => {
-      const start = place(field, centre);
-      const log = repeat(go(dx, dy), 60);
-      const ticks = moveTicks(start, log);
-      expect(ticks).toEqual(every(1, STEP_TICKS, 60));
-      expect(ticks).toHaveLength(20);
-      expect(at(run(start, log)[59])).toEqual({
-        x: centre.x + 20 * dx,
-        y: centre.y + 20 * dy,
-      });
-    },
-  );
-
-  it.each(DIRECTIONS)(
-    "holding %s with Space, it steps on ticks 1, 3, 5, …: 30 cells in 60 ticks",
-    (_name, dx, dy) => {
-      const start = place(field, centre);
-      const log = repeat(go(dx, dy, true), 60);
-      const ticks = moveTicks(start, log);
-      expect(ticks).toEqual(every(1, FAST_STEP_TICKS, 60));
-      expect(ticks).toHaveLength(30);
-      expect(at(run(start, log)[59])).toEqual({
-        x: centre.x + 30 * dx,
-        y: centre.y + 30 * dy,
-      });
-    },
-  );
-
-  it.each([0, 1, 2, 3, 5, 17])(
-    "steps on the first tick a direction is held, after %d ticks with none",
-    (idle) => {
-      for (const fast of [false, true]) {
-        for (const before of [NO_INPUT, SPACE]) {
-          const log = [...repeat(before, idle), ...repeat(go(0, -1, fast), 7)];
-          const gap = fast ? FAST_STEP_TICKS : STEP_TICKS;
-          expect(moveTicks(place(field, centre), log)).toEqual(
-            every(idle + 1, gap, idle + 7),
-          );
-        }
-      }
-    },
-  );
-
-  // n: right, f: right with Space, s: Space alone, .: nothing held.
-  const KEYS = { n: go(1, 0), f: go(1, 0, true), s: SPACE, ".": NO_INPUT };
-  const SCRIPTS: [what: string, ticks: string, steps: number[]][] = [
-    ["Space pressed after a normal step", "nfffffffff", [1, 4, 6, 8, 10]],
-    ["Space released after a fast step", "fnnnnnnnnn", [1, 3, 6, 9]],
-    ["Space on and off every tick, on at the first", "fnfnfnfn", [1, 3, 5, 7]],
-    [
-      "Space on and off every tick, off at the first",
-      "nfnfnfnfnf",
-      [1, 4, 6, 8, 10],
-    ],
-    ["Space alone during the wait", "nssnnn", [1, 4]],
-    ["a key released for a tick in the wait", "n.nnnn", [1, 4]],
-    ["a key released for the whole wait", "n..nnn", [1, 4]],
-    ["a key released past the wait", "n...nnn", [1, 5]],
-    ["a key released long", "n.......n", [1, 9]],
-    ["tapping every other tick", "n.n.n.n.n.n.n.n.", [1, 5, 9, 13]],
-    ["tapping every other tick with Space", "f.f.f.f.", [1, 3, 5, 7]],
-    ["tapping in step with the wait", "n..n..n..n..", [1, 4, 7, 10]],
-    ["tapping one tick too early", "n.n.n.n.n.n.", [1, 5, 9]],
-    ["released for one tick in three", "nn.nn.nn.nn.", [1, 4, 7, 10]],
-    ["a fast key released for a tick", "f.fff", [1, 3, 5]],
-  ];
-
-  it.each(SCRIPTS)("%s: %s steps on ticks %j", (_what, ticks, steps) => {
-    const log = script(ticks, KEYS);
-    // The test's own check that its model agrees with the spec's examples.
-    expect(modelSteps(log)).toEqual(steps);
-    expect(moveTicks(place(field, centre), log)).toEqual(steps);
-  });
-
-  it("tapping a key cannot move the Vermazer faster than holding it", () => {
-    const patterns = ["n.", "n..", "nn.", "n.n..", "f.", "f..", "ff."];
-    for (const pattern of patterns) {
-      const log = script(pattern.repeat(60).slice(0, 120), KEYS);
-      const tapped = moveTicks(place(field, centre), log);
-      expect(tapped, pattern).toEqual(modelSteps(log));
-      for (let i = 1; i < tapped.length; i++) {
-        expect(tapped[i] - tapped[i - 1], pattern).toBeGreaterThanOrEqual(
-          FAST_STEP_TICKS,
-        );
-      }
-    }
-  });
-
-  it("turning to another direction during the wait does not cut it short", () => {
-    for (const [, dx, dy] of DIRECTIONS) {
-      const log = [go(1, 0), ...repeat(go(dx, dy), 6)];
-      const start = place(field, centre);
-      expect(moveTicks(start, log)).toEqual([1, 4, 7]);
-      const states = run(start, log);
-      expect(at(states[2])).toEqual({ x: centre.x + 1, y: centre.y });
-      expect(at(states[3])).toEqual({ x: centre.x + 1 + dx, y: centre.y + dy });
-    }
-  });
-
-  it.each(DIAGONALS)(
-    "sliding %s along a wall takes one step's time",
-    (_name, dx, dy) => {
-      // Corridors exactly as high, or as wide, as the footprint: every diagonal slides.
-      const across = createGrid(301, 6, ({ y }) =>
-        y >= 1 && y <= VERMAZER ? "open" : "wall",
-      );
-      const downwards = createGrid(6, 301, ({ x }) =>
-        x >= 1 && x <= VERMAZER ? "open" : "wall",
-      );
-      for (const fast of [false, true]) {
-        const gap = fast ? FAST_STEP_TICKS : STEP_TICKS;
-        const sideways = place(across, { x: 150, y: 1 });
-        expect(moveTicks(sideways, repeat(go(dx, dy, fast), 60))).toEqual(
-          every(1, gap, 60),
-        );
-        expect(at(run(sideways, repeat(go(dx, dy, fast), 60))[59])).toEqual({
-          x: 150 + (60 / gap) * dx,
-          y: 1,
-        });
-        const upOrDown = place(downwards, { x: 1, y: 150 });
-        expect(moveTicks(upOrDown, repeat(go(dx, dy, fast), 60))).toEqual(
-          every(1, gap, 60),
-        );
-      }
-    },
-  );
-});
-
-describe("2.2 Vermazer: staying put does not use up a step", () => {
-  // A dead end: a corridor as high as the footprint, open from x = 75 rightwards.
-  const deadEnd = createGrid(301, 6, ({ x, y }) =>
-    y >= 1 && y <= VERMAZER && x >= 75 ? "open" : "wall",
-  );
-  const end = { x: 75, y: 1 };
-  const BLOCKED: Direction[] = [
-    ["left", -1, 0],
-    ["up", 0, -1],
-    ["down", 0, 1],
-    ["up-left", -1, -1],
-    ["down-left", -1, 1],
-  ];
-
-  it.each(BLOCKED)(
-    "after holding %s against the wall, the Vermazer steps on the very tick it turns",
-    (_name, dx, dy) => {
-      for (const fast of [false, true]) {
-        for (let held = 1; held <= 8; held++) {
-          const log = [
-            ...repeat(go(dx, dy, fast), held),
-            ...repeat(go(1, 0, fast), 2),
-          ];
-          expect(moveTicks(place(deadEnd, end), log), `held ${held}`).toEqual([
-            held + 1,
-          ]);
-        }
-      }
-    },
-  );
-
-  it.each([false, true])(
-    "a blocked try on the tick the wait ends does not start a new wait (fast: %s)",
-    (fast) => {
-      const gap = fast ? FAST_STEP_TICKS : STEP_TICKS;
-      // Tick 1 steps left into the dead end. The wait ends on tick 1 + gap, when left is
-      // blocked; the step right on the tick after comes at once.
-      const log = [
-        ...repeat(go(-1, 0, fast), 1 + gap),
-        ...repeat(go(1, 0, fast), 1),
-      ];
-      const start = place(deadEnd, { x: 76, y: 1 });
-      expect(moveTicks(start, log)).toEqual([1, gap + 2]);
-      const states = run(start, log);
-      expect(at(states[gap])).toEqual(end);
-      expect(at(states[gap + 1])).toEqual({ x: 76, y: 1 });
-    },
-  );
 });
 
 describe("2.5 Bullets: 3 steps of one cell every 5 ticks (36 cells/s)", () => {
@@ -698,7 +498,7 @@ describe("2.5 Bullets: 3 steps of one cell every 5 ticks (36 cells/s)", () => {
   );
 
   it.each(DIRECTIONS)(
-    "fired %s, it covers 36 cells in 60 ticks, more than the Vermazer with Space",
+    "fired %s, it covers 36 cells in 60 ticks, farther than the Vermazer with Space (3D-3)",
     (_name, dx, dy) => {
       const start = place(field, centre);
       const states = run(start, [fire(dx, dy), ...repeat(NO_INPUT, 60)]);
@@ -709,15 +509,18 @@ describe("2.5 Bullets: 3 steps of one cell every 5 ticks (36 cells/s)", () => {
         Math.abs(delta(first.y, later.y, field.height)),
       );
 
+      // The Vermazer moves the same distance any way it goes (3D-3).
       const runner = (fast: boolean): number => {
         const end = at(run(start, repeat(go(dx, dy, fast), 60))[59]);
-        return Math.max(Math.abs(end.x - centre.x), Math.abs(end.y - centre.y));
+        return Math.hypot(end.x - centre.x, end.y - centre.y);
       };
 
       expect(shotCells).toBe(36);
-      expect(runner(true)).toBe(30);
-      expect(runner(false)).toBe(20);
-      expect(shotCells).toBeGreaterThan(runner(true));
+      expect(runner(true)).toBeCloseTo(30, 9);
+      expect(runner(false)).toBeCloseTo(20, 9);
+      expect(Math.hypot(shotCells * dx, shotCells * dy)).toBeGreaterThan(
+        runner(true),
+      );
     },
   );
 });
@@ -827,7 +630,8 @@ describe("2.5 Bullets: a shot with no room to start is not fired and uses no tim
   // fired right has room, and never comes near that cell.
   const up = spawnFor(centre, 0, -1);
   const maze = openExcept(field.width, field.height, [up]);
-  const blocked = (keys: InputState): boolean => keys.fireY === -1;
+  // Fire held, turned to face up (heading 270).
+  const blocked = (keys: InputState): boolean => keys.fire && keys.turn === 270;
   // u: fire up, into the wall; r: fire right; .: nothing held.
   const KEYS = { u: fire(0, -1), r: fire(1, 0), ".": NO_INPUT };
   const SCRIPTS: [what: string, ticks: string, shots: number[]][] = [
@@ -877,11 +681,17 @@ describe("2.2 Vermazer / 2.5 Bullets: no shot is fired while Space is held", () 
     },
   );
 
-  it("still moves the Vermazer fast while a fire key is held with Space", () => {
+  it("still moves the Vermazer fast while fire is held with Space (3D-3)", () => {
+    // Facing up and moving right: strafing right at 1/2 cell per tick.
     const log = repeat(input(1, 0, 0, -1, true), 60);
-    expect(moveTicks(place(field, centre), log)).toEqual(
-      every(1, FAST_STEP_TICKS, 60),
-    );
+    const states = run(place(field, centre), log);
+    states.forEach((state, i) => {
+      expect(state.vermazer.x, `tick ${i + 1}`).toBeCloseTo(
+        centre.x + (i + 1) / 2,
+        9,
+      );
+      expect(state.vermazer.y, `tick ${i + 1}`).toBeCloseTo(centre.y, 9);
+    });
   });
 
   // x: fire right; X: fire right with Space; .: nothing held.

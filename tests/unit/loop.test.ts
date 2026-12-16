@@ -15,14 +15,19 @@ import {
 // carried over from earlier frames, runs one `step(state, input)` for every whole tick
 // (`TICK_MS`) in it and carries the rest over to the next frame.
 
-const RIGHT: InputState = { ...NO_INPUT, moveX: 1 };
+// Forward, for a Vermazer facing right (heading 0, 3D-3): it moves right every tick.
+const RIGHT: InputState = { ...NO_INPUT, forward: 1 };
 
 // A new game with the Vermazer in the middle of a large open field, so that holding a direction
 // changes the state tick after tick and no wall or edge gets in the way.
 function inField(): GameState {
   const game = createGame(1);
   const maze = createGrid(301, 301, () => "open");
-  return { ...game, maze, vermazer: { ...game.vermazer, x: 150, y: 150 } };
+  return {
+    ...game,
+    maze,
+    vermazer: { ...game.vermazer, x: 150, y: 150, heading: 0 },
+  };
 }
 
 function steps(state: GameState, input: InputState, ticks: number): GameState {

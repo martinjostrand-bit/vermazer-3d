@@ -29,7 +29,7 @@ import { playOn as step } from "../play-on";
 // bonus is added. Mazerats and ghosts are copies of ones that have just appeared, as in the
 // WP 10 and WP 15 tests.
 
-type Axis = InputState["moveX"];
+type Axis = -1 | 0 | 1;
 type Dir = readonly [dx: Axis, dy: Axis];
 type Mazerat = GameState["mazerats"][number];
 type Ghost = GameState["ghosts"][number];
@@ -145,7 +145,8 @@ function arena(setup: Setup): GameState {
   return {
     ...g,
     maze: setup.maze ?? field,
-    vermazer: { ...g.vermazer, ...(setup.vermazer ?? FAR) },
+    // Facing down-right (heading 45, 3D-3), so it fires down-right (3D-12, until WP 11).
+    vermazer: { ...g.vermazer, heading: 45, ...(setup.vermazer ?? FAR) },
     nests: nests.map((h) => ({
       ...g.nests[0],
       x: h.x,
@@ -481,7 +482,7 @@ describe("2.6 Skill level: resisting nests change only the hits Mazerat shots do
       });
       let a = arena(setup(`${off}1`));
       let b = arena(setup(`${on}1`));
-      const keys: InputState = { ...NO_INPUT, fireX: 1, fireY: 1 };
+      const keys: InputState = { ...NO_INPUT, fire: true };
       for (let t = 1; t <= 40; t++) {
         a = step(a, keys);
         b = step(b, keys);

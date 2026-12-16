@@ -47,8 +47,14 @@ import { playOn as step } from "../play-on";
 // 3 steps every 5 ticks. A shot the tests put into a state is `{ x, y, dx, dy }` and nothing
 // else, so it counts as one that appeared on the tick before; the tests compare only these
 // four of a shot.
+//
+// Spec 3D-3 and 3D-12 (WP 05): the Vermazer moves by forward, strafe and turn, 1/3 cell per
+// tick, and until WP 11 fires the shot of 2.5 nearest its heading. In the tests' arenas it faces
+// right (heading 0), so forward moves it right and fire shoots right. Until WP 06, whether a
+// Mazerat or a shot overlaps the Vermazer is judged by its footprint at its grid position,
+// (round(x), round(y)).
 
-type Axis = InputState["moveX"];
+type Axis = -1 | 0 | 1;
 type Dir = readonly [dx: Axis, dy: Axis];
 type Mazerat = GameState["mazerats"][number];
 type Shot = GameState["mazeratShots"][number];
@@ -240,13 +246,19 @@ interface Setup {
   readonly lives?: number;
 }
 
-// A game at A1 in `maze` with only what the setup names: no nests, so nothing is spawned.
+// A game at A1 in `maze` with only what the setup names: no nests, so nothing is spawned. The
+// Vermazer faces right.
 function arena(setup: Setup): GameState {
   const game = createGame(1, "A1");
   return {
     ...game,
     maze: setup.maze,
-    vermazer: { ...game.vermazer, x: setup.vermazer.x, y: setup.vermazer.y },
+    vermazer: {
+      ...game.vermazer,
+      x: setup.vermazer.x,
+      y: setup.vermazer.y,
+      heading: 0,
+    },
     nests: [],
     mazerats: setup.mazerats ?? [],
     shots: [],
@@ -285,8 +297,13 @@ function nestAt(p: Point): GameState["nests"][number] {
   return { ...createGame(1).nests[0], x: p.x, y: p.y, hits: 0 };
 }
 
-function hold(fireX: Axis, fireY: Axis, moveX: Axis = 0, moveY: Axis = 0) {
-  return { ...NO_INPUT, fireX, fireY, moveX, moveY };
+// Fire held, and forward held, for a Vermazer facing right: it fires right, and moves right.
+const FIRE: InputState = { ...NO_INPUT, fire: true };
+const FORWARD: InputState = { ...NO_INPUT, forward: 1 };
+
+// The state with the Vermazer facing right.
+function facingRight(state: GameState): GameState {
+  return { ...state, vermazer: { ...state.vermazer, heading: 0 } };
 }
 
 // The Vermazer's shots in `after` that are not a shot of `before` moved on by one cell or left
@@ -303,9 +320,11 @@ function newShots(before: GameState, after: GameState): GameState["shots"] {
 }
 
 // A shot from the left that enters the Vermazer's footprint on its second move, on the third
-// tick (2.5).
+// tick (2.5), placed from the Vermazer's grid position (3D-3).
 function shotFromLeft(vermazer: Point): Shot {
-  return shot({ x: vermazer.x - 3, y: vermazer.y + 1 }, RIGHT);
+  const x = Math.round(vermazer.x);
+  const y = Math.round(vermazer.y);
+  return shot({ x: x - 3, y: y + 1 }, RIGHT);
 }
 
 interface Death {
@@ -456,24 +475,26 @@ describe("2.2 Vermazer / 2.4 Mazerats: instant death on being hit by a Mazerat's
     expect(state.mazeratShots).toEqual([]);
   });
 
-  it("does not move on the tick a shot hits it, nor while it is out of play", () => {
-    // Holding right all along; the shot enters its footprint on its first move, before the
-    // Vermazer moves (4.3).
+  it("does not move or turn on the tick a shot hits it, nor while it is out of play (3D-3)", () => {
+    // Holding forward and a turn all along; the shot enters its footprint on its first move,
+    // before the Vermazer moves (4.3), and a turn is ignored while it is out of play (3D-3).
     let state = arena({
       maze: field,
       vermazer: P,
       mazeratShots: [shot({ x: P.x - SHOT, y: P.y + 1 }, RIGHT)],
     });
     const lives = state.lives;
-    const right = hold(0, 0, 1, 0);
+    const right = { ...FORWARD, turn: 7 };
     state = step(state, right);
     expect(state.lives).toBe(lives - 1);
     expect(state.respawn).toBeGreaterThan(0);
     expect(where(state.vermazer)).toEqual(P);
+    expect(state.vermazer.heading).toBe(0);
     for (let tick = 2; tick <= SHORT && state.respawn > 0; tick++) {
       state = step(state, right);
       if (state.respawn > 0) {
         expect(where(state.vermazer), `tick ${tick}`).toEqual(P);
+        expect(state.vermazer.heading, `tick ${tick}`).toBe(0);
       }
     }
   });
@@ -566,7 +587,7 @@ describe("2.2 Vermazer / 2.4 Mazerats: instant death on being hit by a Mazerat's
     const lives = state.lives;
     let cameRound = false;
     for (let tick = 1; tick <= 120; tick++) {
-      state = step(state, tick === 1 ? hold(1, 0) : NO_INPUT);
+      state = step(state, tick === 1 ? FIRE : NO_INPUT);
       expect(state.lives, `tick ${tick}`).toBe(lives);
       expect(state.respawn, `tick ${tick}`).toBe(0);
       if (state.shots.some((s) => s.x === at.x - SHOT)) cameRound = true;
@@ -609,10 +630,11 @@ describe("2.2 Vermazer / 2.10 Sizes: instant death on touching a Mazerat", () =>
     expect(after.respawn).toBeGreaterThan(0);
   });
 
-  it("is killed when it steps onto a Mazerat that stands still", () => {
+  it("is killed when it moves onto a Mazerat that stands still", () => {
     // The Mazerat steps down on the first tick and then waits 10 ticks (2.4). The Vermazer, moving
-    // right one cell every 3 ticks, is next to it after its third step (tick 7) and on it after
-    // its fourth (tick 10).
+    // right 1/3 cell per tick (3D-3), is at P.x + 10/3 after tick 10, its grid position still
+    // P.x + 3, next to the Mazerat; after tick 11 it is at P.x + 11/3, its grid position P.x + 4,
+    // on the Mazerat (3D-12: until WP 06, by its footprint at its grid position).
     let state = arena({
       maze: field,
       vermazer: P,
@@ -620,32 +642,34 @@ describe("2.2 Vermazer / 2.10 Sizes: instant death on touching a Mazerat", () =>
       rng: rngIn(KEEPS),
     });
     const lives = state.lives;
-    const right = hold(0, 0, 1, 0);
-    for (let tick = 1; tick < 10; tick++) {
-      state = step(state, right);
+    for (let tick = 1; tick <= 10; tick++) {
+      state = step(state, FORWARD);
       expect(state.lives, `tick ${tick}`).toBe(lives);
       expect(state.respawn, `tick ${tick}`).toBe(0);
     }
-    expect(where(state.vermazer)).toEqual({ x: P.x + 3, y: P.y });
+    expect(state.vermazer.x).toBeCloseTo(P.x + 10 / 3, 9);
+    expect(state.vermazer.y).toBe(P.y);
     expect(where(state.mazerats[0])).toEqual({
       x: P.x + VERMAZER + 3,
       y: P.y + 2,
     });
-    state = step(state, right);
+    state = step(state, FORWARD);
     expect(state.lives).toBe(lives - 1);
     expect(state.respawn).toBeGreaterThan(0);
   });
 
-  it("is killed by a Mazerat it steps onto, even when the Mazerat steps off it in the same tick", () => {
-    // Right next to the Vermazer, the Mazerat keeps going right. The Vermazer steps right onto it,
-    // then the Mazerat steps on, off the Vermazer: touching is checked after the Vermazer moves too.
+  it("is killed by a Mazerat it moves onto, even when the Mazerat steps off it in the same tick", () => {
+    // Right next to the Vermazer's grid position P, the Mazerat keeps going right. The Vermazer,
+    // at P.x + 0.4, moves right to P.x + 0.4 + 1/3, its grid position P.x + 1, onto the Mazerat
+    // (3D-12: until WP 06, by its footprint at its grid position); then the Mazerat steps on,
+    // off it: touching is checked after the Vermazer moves too.
     const state = arena({
       maze: field,
-      vermazer: P,
+      vermazer: { x: P.x + 0.4, y: P.y },
       mazerats: [mazerat({ x: P.x + VERMAZER, y: P.y + 1 }, RIGHT)],
       rng: rngIn(KEEPS),
     });
-    const after = step(state, hold(0, 0, 1, 0));
+    const after = step(state, FORWARD);
     expect(where(after.mazerats[0])).toEqual({
       x: P.x + VERMAZER + 1,
       y: P.y + 1,
@@ -813,13 +837,14 @@ describe("2.2 Vermazer / 2.10 Sizes: comes back at a safe spot after a short del
   it.each([1, 2, 3, 42])(
     "comes back at the start position of the block farthest from where it died (seed %d)",
     (seed) => {
-      // It walks 3 cells right first, so that it dies away from its block's start position.
-      // The farthest block is 8 columns and 10 rows away, half the maze round both ways.
-      let state: GameState = quietGame(seed);
+      // It walks 3 cells right first (9 ticks at 1/3 cell per tick, 3D-3), so that it dies away
+      // from its block's start position. The farthest block is 8 columns and 10 rows away, half
+      // the maze round both ways.
+      let state: GameState = facingRight(quietGame(seed));
       const start = where(state.vermazer);
-      for (let tick = 0; tick < 9; tick++)
-        state = step(state, hold(0, 0, 1, 0));
-      expect(where(state.vermazer)).toEqual({ x: start.x + 3, y: start.y });
+      for (let tick = 0; tick < 9; tick++) state = step(state, FORWARD);
+      expect(state.vermazer.x).toBeCloseTo(start.x + 3, 9);
+      expect(state.vermazer.y).toBe(start.y);
       const death = untilDeath(
         { ...state, mazeratShots: [shotFromLeft(state.vermazer)] },
         5,
@@ -914,8 +939,8 @@ describe("2.2 Vermazer / 2.10 Sizes: comes back at a safe spot after a short del
   it("fires no shot while out of play, even with a fire key held, and fires again once back", () => {
     // Holding fire right all along: it fires on tick 1 and would again on tick 14. The shot
     // from the left kills it on tick 3 (2.5, WP 16c).
-    const game = quietGame(2);
-    const fire = hold(1, 0);
+    const game = facingRight(quietGame(2));
+    const fire = FIRE;
     let state: GameState = {
       ...game,
       mazeratShots: [shotFromLeft(game.vermazer)],

@@ -3,6 +3,7 @@ import { createRng, nextFloat, type Rng } from "../../src/core/rng";
 import { levelBonus } from "../../src/core/score";
 import {
   createGame,
+  NO_INPUT,
   step,
   type GameState,
   type InputState,
@@ -30,7 +31,7 @@ import {
 // up, so that the game goes on after the last one (WP 13) and no level is ever cleared by a
 // Vermazer with no lives left, the case 2.7 leaves open.
 
-type Axis = InputState["moveX"];
+type Axis = -1 | 0 | 1;
 
 const NEST_POINTS = 100;
 const MAZERAT_POINTS = 10;
@@ -48,21 +49,23 @@ function drawer(seed: number): (n: number) => number {
   };
 }
 
-// A fixed input log: random movement, Space and fire keys every 5 to 40 ticks. Space is held
+// A fixed input log: random movement, turns, Space and fire every 5 to 40 ticks (3D-3). Space is held
 // less often than in the other simulations, so that the Vermazer fires more.
 function inputLog(seed: number, ticks: number): InputState[] {
   const draw = drawer(seed);
   const log: InputState[] = [];
   while (log.length < ticks) {
     const keys: InputState = {
-      moveX: AXES[draw(3)],
-      moveY: AXES[draw(3)],
+      ...NO_INPUT,
+      forward: AXES[draw(3)],
+      strafe: AXES[draw(3)],
       fast: draw(8) === 0,
-      fireX: AXES[draw(3)],
-      fireY: AXES[draw(3)],
+      fire: draw(9) > 0,
     };
+    // Spec 3D-3: a turn of a multiple of 22.5 degrees, on the last tick of the spell.
+    const turn = (draw(17) - 8) * 22.5;
     for (let i = 5 + draw(36); i > 0 && log.length < ticks; i--) {
-      log.push(keys);
+      log.push(i === 1 ? { ...keys, turn } : keys);
     }
   }
   return log;

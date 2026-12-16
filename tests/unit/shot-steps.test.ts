@@ -9,6 +9,7 @@ import {
 } from "../../src/core/state";
 // Spec 2.7 (WP 13): these tests go on after a level is cleared; see play-on.ts.
 import { playOn as step } from "../play-on";
+import { aim } from "../aim";
 // A namespace import, so that a missing export fails these tests one by one, not the file.
 
 // Spec 2.1, 2.4, 2.5, 2.10, 3 and 9.1 WP 16b: shots step as in the original.
@@ -45,7 +46,7 @@ import { playOn as step } from "../play-on";
 // the bounce draw gives which N is found out as in tests/unit/bounce.test.ts. Where a shot is
 // drawn came from the 2D renderer of Vermaze 82 (WP 11b), which this project does not have.
 
-type Axis = InputState["moveX"];
+type Axis = -1 | 0 | 1;
 type Dir = readonly [dx: Axis, dy: Axis];
 type Shot = GameState["shots"][number];
 
@@ -129,8 +130,10 @@ function at(maze: Grid, p: Point, dir: Dir): Flying {
   return { ...wrapped(maze, p), dir };
 }
 
-function fire([fireX, fireY]: Dir): InputState {
-  return { ...NO_INPUT, fireX, fireY };
+// Spec 3D-12 (until WP 11): turns the Vermazer in `state` to face d and fires, so that the
+// shot of 2.5 goes d.
+function fire(state: GameState, d: Dir): InputState {
+  return aim(state, d);
 }
 
 // Spec 2.5: heading up-left or up-right the horizontal step comes first, heading down-left or
@@ -343,7 +346,7 @@ interface Watched {
   readonly ended: boolean;
 }
 
-// Holds the fire keys d on the first tick, then nothing, and follows the one shot fired until
+// Turns to d and fires on the first tick (3D-12, until WP 11), then nothing, and follows the one shot fired until
 // it is gone or has taken `limit` - 1 steps, so that `path` has at most `limit` places.
 // `change`, if given, may change the state after a tick (counted from 1, the firing tick). On
 // the ticks between its steps the shot must be where it was, going the same way (2.5).
@@ -361,7 +364,7 @@ function watch(
   const path: Flying[] = [];
   let s = state;
   for (let tick = 1; path.length < limit; tick++) {
-    s = step(s, tick === 1 ? fire(d) : NO_INPUT);
+    s = step(s, tick === 1 ? fire(s, d) : NO_INPUT);
     if (options.change) s = options.change(s, tick);
     ticks.push(s);
     expect(s.shots.length, `tick ${tick}`).toBeLessThanOrEqual(1);

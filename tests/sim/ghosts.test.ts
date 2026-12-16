@@ -27,7 +27,7 @@ import { playOn } from "../play-on";
 //   exactly when no nest, Mazerat or ghost is left; and the same seed and input log give the
 //   same game.
 
-type Axis = InputState["moveX"];
+type Axis = -1 | 0 | 1;
 type Dir = readonly [dx: Axis, dy: Axis];
 type Mazerat = GameState["mazerats"][number];
 type Ghost = GameState["ghosts"][number];
@@ -178,8 +178,10 @@ function vermazerBox(p: Point): Box {
   return { x: p.x, y: p.y, width: VERMAZER, height: VERMAZER };
 }
 
-function where(p: Point): Point {
-  return { x: p.x, y: p.y };
+// Spec 3D-3: the Vermazer's grid position, (round(x), round(y)) wrapped into the maze, which
+// the ghosts' rules use for it (3D-12, until WP 06).
+function where(maze: Grid, p: Point): Point {
+  return wrapped(maze, { x: Math.round(p.x), y: Math.round(p.y) });
 }
 
 // --- The test's own model of a ghost's step (2.4) ------------------------------------------
@@ -484,9 +486,18 @@ function randomSpot(
   return undefined;
 }
 
-const MOVES: InputState[] = AXES.flatMap((moveX) =>
-  AXES.flatMap((moveY) =>
-    [false, true].map((fast) => ({ ...NO_INPUT, moveX, moveY, fast })),
+// Spec 3D-3: forward, back, strafing or still, slow or fast, turning or not.
+const MOVES: InputState[] = AXES.flatMap((forward) =>
+  AXES.flatMap((strafe) =>
+    [false, true].flatMap((fast) =>
+      [0, 37, -110].map((turn) => ({
+        ...NO_INPUT,
+        forward,
+        strafe,
+        fast,
+        turn,
+      })),
+    ),
   ),
 );
 
@@ -579,8 +590,8 @@ describe("2.4 Ghosts: every step follows the rules, in rough grids with nests", 
           state = playOn(state, input);
           const inPlay = before.respawn === 0;
           const vermazer = inPlay
-            ? where(state.vermazer)
-            : where(before.vermazer);
+            ? where(maze, state.vermazer)
+            : where(maze, before.vermazer);
           const expected = modelTick(
             world,
             model,
@@ -662,21 +673,23 @@ describe("2.4 Ghosts: every step follows the rules, in rough grids with nests", 
 
 // --- Whole games ---------------------------------------------------------------------------
 
-// A scripted input log: moving and firing in directions that change now and then.
+// A scripted input log: moving and firing, with a turn of 0 to 7 eighths of a full turn every
+// 30 ticks (3D-3).
 function inputLog(seed: number, ticks: number): InputState[] {
   const draw = drawer(seed);
   const log: InputState[] = [];
   let keys = NO_INPUT;
   for (let t = 0; t < ticks; t++) {
     if (t % 30 === 0) {
-      const fire = CLOCKWISE[draw(8)];
       keys = {
-        moveX: AXES[draw(3)],
-        moveY: AXES[draw(3)],
+        ...NO_INPUT,
+        forward: AXES[draw(3)],
+        strafe: AXES[draw(3)],
         fast: draw(6) === 0,
-        fireX: fire[0],
-        fireY: fire[1],
+        fire: true,
       };
+      log.push({ ...keys, turn: draw(8) * 45 });
+      continue;
     }
     log.push(keys);
   }
@@ -721,7 +734,7 @@ function check(
   // No ghost moves onto the Vermazer in play: a ghost overlapping the Vermazer, which was in play
   // all tick, is where a ghost was before the tick.
   if (before.respawn === 0 && after.respawn === 0) {
-    const vermazer = vermazerBox(after.vermazer);
+    const vermazer = vermazerBox(where(maze, after.vermazer));
     for (const g of after.ghosts) {
       if (
         overlaps(maze, ghostBox(g), vermazer) &&

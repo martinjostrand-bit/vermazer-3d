@@ -1,12 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createGrid, type Grid, type Point } from "../../src/core/grid";
 import { createRng, nextFloat, type Rng } from "../../src/core/rng";
-import {
-  createGame,
-  NO_INPUT,
-  type GameState,
-  type InputState,
-} from "../../src/core/state";
+import { createGame, NO_INPUT, type GameState } from "../../src/core/state";
 // Spec 2.7 (WP 13): these tests go on after a level is cleared; see play-on.ts.
 import { playOn as step } from "../play-on";
 
@@ -36,7 +31,7 @@ import { playOn as step } from "../play-on";
 // are what a case needs, and count the draws a tick used. A shot is compared by its position
 // and direction only. Every case is at letter A (accuracy 2: s = floor(D / 8)).
 
-type Axis = InputState["moveX"];
+type Axis = -1 | 0 | 1;
 type Dir = readonly [dx: Axis, dy: Axis];
 type Mazerat = GameState["mazerats"][number];
 type Shot = GameState["mazeratShots"][number];

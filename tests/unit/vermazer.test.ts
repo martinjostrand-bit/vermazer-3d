@@ -6,953 +6,815 @@ import {
   type GameState,
   type InputState,
 } from "../../src/core/state";
+// Namespace import, so that a missing export fails these tests one by one.
+import * as vermazerModule from "../../src/core/vermazer";
+import { WALL_X, WALL_Y } from "../../src/core/maze";
+import { roomOfCell, sidesOf, type Side } from "../guide-maze";
 // Spec 2.7 (WP 13): these tests go on after a level is cleared; see play-on.ts.
 import { playOn as step } from "../play-on";
 
-// Spec 2.1, 2.2, 2.10, 4.3 and 9.1 WP 06 and WP 07b: the Vermazer covers a 4 x 4 footprint of
-// cells, and its position (`vermazer.x`, `vermazer.y`) is the footprint's top-left cell. It moves
-// one cell at a time in 8 directions, faster while Space is held. A position is open when
-// every cell of the footprint is open, with wrap-around; walls block it, a diagonal into a
-// wall slides, it never squeezes through a corner gap, and it wraps at all four edges.
+// Spec 3D-3, 3D-11 and 3D-12 (WP 05): the free-moving Vermazer. Its position (`vermazer.x`,
+// `vermazer.y`) is the top-left corner of its 4 x 4 axis-aligned footprint, in cells, as real
+// numbers with 0 <= x < width and 0 <= y < height. Its heading (`vermazer.heading`) is in
+// degrees, 0 <= heading < 360: 0 toward increasing x (east), 90 toward increasing y (south),
+// clockwise. The input per tick (`InputState`) is `forward` (-1, 0 or 1), `strafe` (-1, 0 or 1;
+// 1 is to the right of the heading), `turn` (degrees, positive clockwise), `fast` and `fire`.
+//
+// In the move stage, while in play: the heading becomes (heading + turn) mod 360, 360 becoming
+// 0; the move vector is forward * (cos h, sin h) + strafe * (cos(h + 90), sin(h + 90)), times
+// 1/sqrt(2) when both are held, times 1/3 a tick (1/2 with fast); the move is made one axis at a
+// time, x first, and an axis whose move would make the footprint overlap a wall (share an area
+// with it, not only an edge or a corner) stops flush against it: x = c - 4 against a wall
+// column c to the east, x = c + 1 against one to the west, likewise for y. Positions wrap.
+//
+// Its grid position, from `gridPosition(maze, vermazer)` in `src/core/vermazer.ts`, is
+// (round(x), round(y)) with `Math.round`, wrapped into the maze.
+//
 // A test places the Vermazer in its own maze by copying a new game and replacing the maze and
-// the Vermazer's position, so any other fields keep the values a new game starts with.
-
-type Axis = InputState["moveX"];
+// the Vermazer's position and heading, so any other fields keep the values a new game starts
+// with. Moved positions are compared to within 1e-9 of a cell; flush stops are exact.
 
 const SIZE = 4; // the Vermazer's footprint is SIZE x SIZE cells (2.10)
+const SPEED = 1 / 3;
+const FAST_SPEED = 1 / 2;
+const CLOSE = 1e-9;
 
-function move(moveX: Axis, moveY: Axis, fast = false): InputState {
-  return { ...NO_INPUT, moveX, moveY, fast };
+type Axis = -1 | 0 | 1;
+
+function keys(input: Partial<InputState>): InputState {
+  return { ...NO_INPUT, ...input };
 }
 
-const DIRECTIONS: [name: string, dx: Axis, dy: Axis][] = [
-  ["up", 0, -1],
-  ["down", 0, 1],
-  ["left", -1, 0],
-  ["right", 1, 0],
-  ["up-left", -1, -1],
-  ["up-right", 1, -1],
-  ["down-left", -1, 1],
-  ["down-right", 1, 1],
-];
-const DIAGONALS = DIRECTIONS.filter(([, dx, dy]) => dx !== 0 && dy !== 0);
+const FORWARD = keys({ forward: 1 });
+const FAST_FORWARD = keys({ forward: 1, fast: true });
 
 function mod(n: number, size: number): number {
   return ((n % size) + size) % size;
 }
 
+// The distance between a and b on a wrapping axis of `size`, the short way round.
+function apart(a: number, b: number, size: number): number {
+  const d = mod(a - b, size);
+  return Math.min(d, size - d);
+}
+
 // An open grid with walls on the given cells, wrapped into the grid.
 function openExcept(width: number, height: number, walls: Point[]): Grid {
-  const keys = new Set(
+  const set = new Set(
     walls.map(({ x, y }) => `${mod(x, width)},${mod(y, height)}`),
   );
   return createGrid(width, height, ({ x, y }) =>
-    keys.has(`${x},${y}`) ? "wall" : "open",
+    set.has(`${x},${y}`) ? "wall" : "open",
   );
 }
 
-// A grid of walls with the given cells open, wrapped into the grid.
-function wallsExcept(width: number, height: number, open: Point[]): Grid {
-  const keys = new Set(
-    open.map(({ x, y }) => `${mod(x, width)},${mod(y, height)}`),
-  );
-  return createGrid(width, height, ({ x, y }) =>
-    keys.has(`${x},${y}`) ? "open" : "wall",
-  );
+// An open grid with one whole wall column at x = `column` or wall row at y = `row`.
+function wallColumn(width: number, height: number, column: number): Grid {
+  return createGrid(width, height, ({ x }) => (x === column ? "wall" : "open"));
 }
 
-// The cells of the footprint with its top-left cell at `p`, not wrapped.
-function footprint(p: Point): Point[] {
-  const cells: Point[] = [];
-  for (let dy = 0; dy < SIZE; dy++) {
-    for (let dx = 0; dx < SIZE; dx++) cells.push({ x: p.x + dx, y: p.y + dy });
+function wallRow(width: number, height: number, row: number): Grid {
+  return createGrid(width, height, ({ y }) => (y === row ? "wall" : "open"));
+}
+
+// Spec 3D-3: whether the exact footprint at p overlaps a wall cell.
+function overlapsWall(maze: Grid, p: Point): boolean {
+  for (let y = Math.floor(p.y); y < Math.ceil(p.y + SIZE); y++) {
+    for (let x = Math.floor(p.x); x < Math.ceil(p.x + SIZE); x++) {
+      if (cellAt(maze, { x, y }) === "wall") return true;
+    }
   }
-  return cells;
+  return false;
 }
 
-// Whether the whole footprint at `p` is on open cells, with wrap-around (2.10).
-function fits(maze: Grid, p: Point): boolean {
-  return footprint(p).every((c) => cellAt(maze, c) === "open");
-}
+const newGame = createGame(1);
 
-// The Vermazer alone in `maze`: no nests or Mazerats, which would kill it (WP 11).
-function place(maze: Grid, at: Point): GameState {
-  const game = createGame(1);
+// The Vermazer alone in `maze`, at `at` facing `heading`: no nests or Mazerats, which would
+// kill it (WP 11).
+function place(maze: Grid, at: Point, heading = 0, skill = "A1"): GameState {
+  const game = skill === "A1" ? newGame : createGame(1, skill);
   return {
     ...game,
     maze,
-    vermazer: { ...game.vermazer, x: at.x, y: at.y },
+    vermazer: { ...game.vermazer, x: at.x, y: at.y, heading },
     nests: [],
     mazerats: [],
   };
 }
 
-function at(state: GameState): Point {
-  return { x: state.vermazer.x, y: state.vermazer.y };
-}
-
-// Long enough for any sensible speed to take a few steps. Even at one cell per tick the
-// Vermazer stays inside the open field below in this time, without wrapping.
-const PATIENCE = 60;
-const field = createGrid(151, 151, () => "open");
-const centre = { x: 75, y: 75 };
-
-// Steps until the Vermazer leaves its position, or PATIENCE ticks have passed.
-function stepUntilMoved(state: GameState, input: InputState): GameState {
-  const start = at(state);
+function run(state: GameState, input: InputState, ticks: number): GameState {
   let current = state;
-  for (let tick = 0; tick < PATIENCE; tick++) {
-    current = step(current, input);
-    if (current.vermazer.x !== start.x || current.vermazer.y !== start.y) break;
-  }
+  for (let tick = 0; tick < ticks; tick++) current = step(current, input);
   return current;
 }
 
-// Holds the input for `ticks` ticks and returns every position, the first being the start.
-function hold(state: GameState, input: InputState, ticks: number): Point[] {
-  const path = [at(state)];
-  let current = state;
-  for (let tick = 0; tick < ticks; tick++) {
-    current = step(current, input);
-    path.push(at(current));
-  }
-  return path;
+// Expects the heading to be h, in [0, 360), to within 1e-9 of a degree.
+function expectHeading(state: GameState, h: number): void {
+  const { heading } = state.vermazer;
+  expect(heading).toBeGreaterThanOrEqual(0);
+  expect(heading).toBeLessThan(360);
+  expect(Math.abs(heading - h)).toBeLessThan(CLOSE);
 }
 
-// The positions the Vermazer stood on, in order, without repeats for the ticks it stayed.
-function distinct(path: readonly Point[]): Point[] {
-  return path.filter(
-    (p, i) => i === 0 || p.x !== path[i - 1].x || p.y !== path[i - 1].y,
-  );
+// Expects the Vermazer at p, to within 1e-9 of a cell (the short way round an edge).
+function expectAt(state: GameState, p: Point): void {
+  const { x, y } = state.vermazer;
+  const { width, height } = state.maze;
+  expect(x).toBeGreaterThanOrEqual(0);
+  expect(x).toBeLessThan(width);
+  expect(y).toBeGreaterThanOrEqual(0);
+  expect(y).toBeLessThan(height);
+  expect(apart(x, p.x, width), `x ${x}, want ${p.x}`).toBeLessThan(CLOSE);
+  expect(apart(y, p.y, height), `y ${y}, want ${p.y}`).toBeLessThan(CLOSE);
 }
 
-// For each tick, whether the Vermazer left its position on that tick.
-function moveTicks(path: readonly Point[]): boolean[] {
-  return path.slice(1).map((p, i) => p.x !== path[i].x || p.y !== path[i].y);
+const field = createGrid(151, 151, () => "open");
+const centre = { x: 75, y: 75 };
+
+// Spec 3D-3: the heading of each side of a room, in the order the start heading tries them.
+const SIDE_HEADINGS: readonly (readonly [Side, number])[] = [
+  ["right", 0],
+  ["bottom", 90],
+  ["left", 180],
+  ["top", 270],
+];
+
+// The heading a Vermazer starting in `game` has to have: that of its room's first open side.
+function startHeading(game: GameState): number | undefined {
+  const open = sidesOf(game.maze, roomOfCell(game.vermazer));
+  return SIDE_HEADINGS.find(([side]) => open.includes(side))?.[1];
 }
 
-// Ticks until the Vermazer first moves, or Infinity if it does not in 3 * PATIENCE.
-function ticksToFirstMove(state: GameState, input: InputState): number {
-  const moved = moveTicks(hold(state, input, 3 * PATIENCE)).indexOf(true);
-  return moved === -1 ? Infinity : moved + 1;
-}
+// ===========================================================================================
 
-function cellsMoved(path: readonly Point[]): number {
-  let moves = 0;
-  for (let i = 1; i < path.length; i++) {
-    if (path[i].x !== path[i - 1].x || path[i].y !== path[i - 1].y) moves++;
-  }
-  return moves;
-}
+describe("3D-3 Input per tick", () => {
+  it("is forward, strafe, turn, fast and fire, all zero or false in NO_INPUT", () => {
+    expect(NO_INPUT).toEqual({
+      forward: 0,
+      strafe: 0,
+      turn: 0,
+      fast: false,
+      fire: false,
+    });
+  });
+});
 
-// The positions on `path` whose footprint covers a wall.
-function inWalls(maze: Grid, path: readonly Point[]): Point[] {
-  return path.filter((p) => !fits(maze, p));
-}
-
-describe("2.2 Vermazer: a new game", () => {
+describe("3D-3 Position and heading: a new game", () => {
   it.each([0, 1, 42, 123456789, 2 ** 32 - 1])(
-    "starts the Vermazer with its whole footprint on open cells inside the maze (seed %d)",
+    "starts the Vermazer at a block start position, in whole numbers, its footprint on open cells (seed %d)",
     (seed) => {
       const game = createGame(seed);
-      const { x, y } = at(game);
-
+      const { x, y } = game.vermazer;
       expect(Number.isInteger(x) && Number.isInteger(y)).toBe(true);
       expect(x).toBeGreaterThanOrEqual(0);
       expect(x).toBeLessThan(game.maze.width);
       expect(y).toBeGreaterThanOrEqual(0);
       expect(y).toBeLessThan(game.maze.height);
-      expect(fits(game.maze, { x, y })).toBe(true);
+      expect(overlapsWall(game.maze, game.vermazer)).toBe(false);
+      // The block start position of 2.10: 6 right and 4 down from the block's wall corner.
+      expect(mod(x - WALL_X, 16)).toBe(6);
+      expect(mod(y - WALL_Y, 12)).toBe(4);
     },
   );
 
-  it("has the same maze and start for the same seed", () => {
-    expect(createGame(77).maze).toEqual(createGame(77).maze);
-    expect(at(createGame(77))).toEqual(at(createGame(77)));
-  });
-
-  it("has a different maze for a different seed (2.1)", () => {
-    expect(createGame(1).maze.cells).not.toEqual(createGame(2).maze.cells);
-  });
-
-  it("is a maze with walls in it, not an open field", () => {
-    const { maze } = createGame(5);
-    expect(maze.cells).toContain("wall");
-    expect(maze.cells).toContain("open");
-  });
-
-  it("does not move while no key is held", () => {
-    expect(cellsMoved(hold(createGame(8), NO_INPUT, 3 * PATIENCE))).toBe(0);
-    expect(cellsMoved(hold(place(field, centre), NO_INPUT, 3 * PATIENCE))).toBe(
-      0,
-    );
-  });
-
-  it("does not move while only Space is held", () => {
-    const path = hold(place(field, centre), move(0, 0, true), 3 * PATIENCE);
-    expect(cellsMoved(path)).toBe(0);
-  });
-
-  it.each(DIRECTIONS.filter(([, dx, dy]) => dx === 0 || dy === 0))(
-    "can move %s from the start: the block has room on every side (2.10)",
-    (_name, dx, dy) => {
-      const game = createGame(3);
-      const moved = stepUntilMoved(game, move(dx, dy));
-      expect(at(moved)).not.toEqual(at(game));
-      expect(fits(game.maze, at(moved))).toBe(true);
+  it.each([0, 1, 42, 123456789, 2 ** 32 - 1])(
+    "starts the Vermazer facing the first open side of its room, east, south, west, north (seed %d)",
+    (seed) => {
+      const game = createGame(seed);
+      const want = startHeading(game);
+      // Every room has an open side: the rooms form a tree.
+      expect(want).toBeDefined();
+      expect(game.vermazer.heading).toBe(want);
     },
   );
+
+  it.each(SIDE_HEADINGS)(
+    "faces the %s side, heading %d, in a start room whose first open side it is",
+    (side, heading) => {
+      // A seed whose start room's first open side is this one.
+      let found: GameState | undefined;
+      for (let seed = 0; seed < 3000 && found === undefined; seed++) {
+        const game = createGame(seed);
+        const open = sidesOf(game.maze, roomOfCell(game.vermazer));
+        const first = SIDE_HEADINGS.find(([s]) => open.includes(s));
+        if (first?.[0] === side) found = game;
+      }
+      if (found === undefined) throw new Error(`No seed starts facing ${side}`);
+      expect(found.vermazer.heading).toBe(heading);
+    },
+    60_000,
+  );
+
+  it("has the same start and heading for the same seed", () => {
+    expect(createGame(77).vermazer).toEqual(createGame(77).vermazer);
+    expect(createGame(77).vermazer.heading).toBe(startHeading(createGame(77)));
+  });
+
+  it("has a heading, and no wait or slide of the 2D game (3D-11)", () => {
+    const game = createGame(3);
+    expect(typeof game.vermazer.heading).toBe("number");
+    expect(game.vermazer).not.toHaveProperty("wait");
+    expect(game.motion).not.toHaveProperty("vermazer");
+  });
 });
 
-describe("2.2 Vermazer: moves one cell at a time in 8 directions", () => {
-  it.each(DIRECTIONS)("moves %s by one cell", (_name, dx, dy) => {
-    const moved = stepUntilMoved(place(field, centre), move(dx, dy));
-    expect(at(moved)).toEqual({ x: centre.x + dx, y: centre.y + dy });
+describe("3D-3 Moving: turning", () => {
+  it.each([
+    [0, 30, 30],
+    [0, -45, 315],
+    [350, 20, 10],
+    [10, -20, 350],
+    [90, 0.25, 90.25],
+    [0, 720.5, 0.5],
+    [45, -1090, 35],
+    [200, 500, 340],
+    [123.75, -123.75, 0],
+  ])("from heading %d, a turn of %d gives %d", (from, turn, want) => {
+    const after = step(place(field, centre, from), keys({ turn }));
+    expectHeading(after, want);
   });
 
-  it.each(DIRECTIONS)("moves %s by one cell when fast", (_name, dx, dy) => {
-    const moved = stepUntilMoved(place(field, centre), move(dx, dy, true));
-    expect(at(moved)).toEqual({ x: centre.x + dx, y: centre.y + dy });
+  it.each([
+    [359, 1],
+    [270, 90],
+    [90, 270],
+    [300, -300],
+    [180, 540],
+    [90, -450],
+  ])("from heading %d, a turn of %d gives 0, not 360", (from, turn) => {
+    const { heading } = step(
+      place(field, centre, from),
+      keys({ turn }),
+    ).vermazer;
+    expect(heading === 0).toBe(true);
   });
 
-  it.each(DIRECTIONS)(
-    "keeps moving %s in a straight line while the key is held",
-    (_name, dx, dy) => {
-      const path = hold(place(field, centre), move(dx, dy), PATIENCE);
-      const end = path[path.length - 1];
-      const steps = Math.max(
-        Math.abs(end.x - centre.x),
-        Math.abs(end.y - centre.y),
+  it("never gives 360, even when the sum rounds to it", () => {
+    // 10 - 10.000000000000002 is about -1.8e-15, and 360 - 1.8e-15 is 360 in floating point.
+    for (const [from, turn] of [
+      [10, -10.000000000000002],
+      [350, 10.000000000000002],
+      [1e-14, -2e-14],
+    ]) {
+      const { heading } = step(
+        place(field, centre, from),
+        keys({ turn }),
+      ).vermazer;
+      expect(heading, `${from} + ${turn}`).toBeGreaterThanOrEqual(0);
+      expect(heading, `${from} + ${turn}`).toBeLessThan(360);
+      expect(apart(heading, 0, 360)).toBeLessThan(CLOSE);
+    }
+  });
+
+  it("adds up small turns tick after tick", () => {
+    let state = place(field, centre, 350);
+    for (let tick = 0; tick < 80; tick++)
+      state = step(state, keys({ turn: 0.25 }));
+    expectHeading(state, 10);
+  });
+
+  it("turns without moving", () => {
+    const after = step(place(field, centre, 0), keys({ turn: 77, fast: true }));
+    expectHeading(after, 77);
+    expect(after.vermazer.x).toBe(centre.x);
+    expect(after.vermazer.y).toBe(centre.y);
+  });
+
+  it("turns before it moves: a turn of 90 from 0 with forward moves south", () => {
+    const after = step(place(field, centre, 0), keys({ forward: 1, turn: 90 }));
+    expectHeading(after, 90);
+    expectAt(after, { x: centre.x, y: centre.y + SPEED });
+  });
+
+  it("ignores the turn, and does not move, while out of play", () => {
+    const out = { ...place(field, centre, 30), respawn: 60 };
+    const after = step(
+      out,
+      keys({ forward: 1, strafe: 1, turn: 45, fast: true }),
+    );
+    expect(after.respawn).toBeGreaterThan(0);
+    expect(after.vermazer.heading).toBe(30);
+    expect(after.vermazer.x).toBe(centre.x);
+    expect(after.vermazer.y).toBe(centre.y);
+    // In play, the same keys turn and move it.
+    const inPlay = step(
+      place(field, centre, 30),
+      keys({ forward: 1, strafe: 1, turn: 45, fast: true }),
+    );
+    expectHeading(inPlay, 75);
+    expect(inPlay.vermazer.x).not.toBe(centre.x);
+  });
+});
+
+describe("3D-3 Moving: the move vector and speeds", () => {
+  it("does not move while no key is held, or only fast", () => {
+    expect(run(place(field, centre, 30), NO_INPUT, 60).vermazer).toEqual({
+      ...newGame.vermazer,
+      x: centre.x,
+      y: centre.y,
+      heading: 30,
+    });
+    const fast = run(place(field, centre, 30), keys({ fast: true }), 60);
+    expect(fast.vermazer.x).toBe(centre.x);
+    expect(fast.vermazer.y).toBe(centre.y);
+  });
+
+  it.each([
+    ["forward", 1, 0, SPEED, 0],
+    ["back", -1, 0, -SPEED, 0],
+    ["strafing right (south when facing east)", 0, 1, 0, SPEED],
+    ["strafing left", 0, -1, 0, -SPEED],
+  ] as const)(
+    "facing east, %s moves 1/3 of a cell a tick",
+    (_name, forward, strafe, dx, dy) => {
+      const after = step(place(field, centre, 0), keys({ forward, strafe }));
+      expectAt(after, { x: centre.x + dx, y: centre.y + dy });
+    },
+  );
+
+  it.each([
+    ["forward", 1, 0, FAST_SPEED, 0],
+    ["back", -1, 0, -FAST_SPEED, 0],
+    ["strafing right", 0, 1, 0, FAST_SPEED],
+    ["strafing left", 0, -1, 0, -FAST_SPEED],
+  ] as const)(
+    "facing east, %s with fast held moves 1/2 a cell a tick",
+    (_name, forward, strafe, dx, dy) => {
+      const after = step(
+        place(field, centre, 0),
+        keys({ forward, strafe, fast: true }),
       );
+      expectAt(after, { x: centre.x + dx, y: centre.y + dy });
+    },
+  );
 
-      expect(steps).toBeGreaterThanOrEqual(2);
-      expect(end).toEqual({
-        x: centre.x + steps * dx,
-        y: centre.y + steps * dy,
+  it.each([
+    [1, 1],
+    [1, -1],
+    [-1, 1],
+    [-1, -1],
+  ] as const)(
+    "facing east, forward %d and strafe %d at once moves 1/3 of a cell along the diagonal (1/sqrt(2) each way)",
+    (forward, strafe) => {
+      const after = step(place(field, centre, 0), keys({ forward, strafe }));
+      const part = SPEED / Math.SQRT2;
+      expectAt(after, {
+        x: centre.x + forward * part,
+        y: centre.y + strafe * part,
       });
     },
   );
 
-  it.each([false, true])(
-    "never moves more than one cell in a tick (fast: %s)",
-    (fast) => {
-      for (const [, dx, dy] of DIRECTIONS) {
-        const path = hold(place(field, centre), move(dx, dy, fast), PATIENCE);
-        for (let i = 1; i < path.length; i++) {
-          expect(Math.abs(path[i].x - path[i - 1].x)).toBeLessThanOrEqual(1);
-          expect(Math.abs(path[i].y - path[i - 1].y)).toBeLessThanOrEqual(1);
-        }
+  // Every heading, keys and speed: the move is the vector of 3D-3, and its length the speed.
+  const headings = [0, 30, 45, 60, 90, 135, 200, 270, 315, 359.5];
+  const pairs: [Axis, Axis][] = [
+    [1, 0],
+    [-1, 0],
+    [0, 1],
+    [0, -1],
+    [1, 1],
+    [1, -1],
+    [-1, 1],
+    [-1, -1],
+  ];
+  it.each(headings)("facing %d, every key moves by the 3D-3 vector", (h) => {
+    for (const [forward, strafe] of pairs) {
+      for (const fast of [false, true]) {
+        const after = step(
+          place(field, centre, h),
+          keys({ forward, strafe, fast }),
+        );
+        const rad = (h * Math.PI) / 180;
+        const side = ((h + 90) * Math.PI) / 180;
+        const scale =
+          (fast ? FAST_SPEED : SPEED) *
+          (forward !== 0 && strafe !== 0 ? Math.SQRT1_2 : 1);
+        const dx = (forward * Math.cos(rad) + strafe * Math.cos(side)) * scale;
+        const dy = (forward * Math.sin(rad) + strafe * Math.sin(side)) * scale;
+        const what = `heading ${h}, forward ${forward}, strafe ${strafe}, fast ${fast}`;
+        const { x, y } = after.vermazer;
+        expect(Math.abs(x - (centre.x + dx)), what).toBeLessThan(CLOSE);
+        expect(Math.abs(y - (centre.y + dy)), what).toBeLessThan(CLOSE);
+        expect(
+          Math.hypot(x - centre.x, y - centre.y) - (fast ? FAST_SPEED : SPEED),
+        ).toBeCloseTo(0, 9);
+        expectHeading(after, h);
       }
-    },
-  );
-
-  it.each(DIAGONALS)(
-    "moves %s in one diagonal step, not as two straight steps",
-    (_name, dx, dy) => {
-      const path = hold(place(field, centre), move(dx, dy), PATIENCE);
-      // Every tick the Vermazer either stays or takes the whole diagonal step.
-      const steps = new Set<string>();
-      for (let i = 1; i < path.length; i++) {
-        steps.add(`${path[i].x - path[i - 1].x},${path[i].y - path[i - 1].y}`);
-      }
-      steps.delete("0,0");
-      expect([...steps]).toEqual([`${dx},${dy}`]);
-    },
-  );
-
-  it("changes direction when a different key is held", () => {
-    const right = stepUntilMoved(place(field, centre), move(1, 0));
-    const down = stepUntilMoved(right, move(0, 1));
-    const upLeft = stepUntilMoved(down, move(-1, -1));
-
-    expect(at(right)).toEqual({ x: centre.x + 1, y: centre.y });
-    expect(at(down)).toEqual({ x: centre.x + 1, y: centre.y + 1 });
-    expect(at(upLeft)).toEqual(centre);
-  });
-
-  it("stops when the key is released", () => {
-    const moved = stepUntilMoved(place(field, centre), move(-1, 0));
-    expect(at(moved)).toEqual({ x: centre.x - 1, y: centre.y });
-    expect(cellsMoved(hold(moved, NO_INPUT, 3 * PATIENCE))).toBe(0);
-  });
-});
-
-describe("2.2 Vermazer: Space moves faster", () => {
-  it.each(DIRECTIONS)(
-    "covers more cells %s with Space held than without",
-    (_name, dx, dy) => {
-      const normal = cellsMoved(
-        hold(place(field, centre), move(dx, dy), PATIENCE),
-      );
-      const fast = cellsMoved(
-        hold(place(field, centre), move(dx, dy, true), PATIENCE),
-      );
-
-      expect(normal).toBeGreaterThanOrEqual(2);
-      expect(fast).toBeGreaterThan(normal);
-    },
-  );
-
-  it("slows down again when Space is released", () => {
-    const start = place(field, centre);
-    let state = start;
-    for (let tick = 0; tick < PATIENCE; tick++) {
-      state = step(state, move(1, 0, true));
     }
-    const afterRelease = cellsMoved(hold(state, move(0, 1), PATIENCE));
-    const normal = cellsMoved(hold(start, move(0, 1), PATIENCE));
-    const fast = cellsMoved(hold(start, move(0, 1, true), PATIENCE));
-
-    expect(afterRelease).toBeLessThan(fast);
-    expect(Math.abs(afterRelease - normal)).toBeLessThanOrEqual(1);
-  });
-});
-
-describe("2.10 Sizes: walls block the Vermazer's whole footprint", () => {
-  // One block of the maze (2.10): 16 x 12 cells with a wall on its left and top side. The grid
-  // wraps, so the block's right and bottom sides are the same walls. Its 15 x 11 open cells
-  // hold the footprint at x 1 to 12 and y 1 to 8; the Vermazer starts at (6, 4).
-  const block = createGrid(16, 12, ({ x, y }) =>
-    x === 0 || y === 0 ? "wall" : "open",
-  );
-  const start = { x: 6, y: 4 };
-
-  it.each(DIRECTIONS)(
-    "stops %s at the wall of a block, its footprint never on a wall",
-    (_name, dx, dy) => {
-      for (const fast of [false, true]) {
-        const path = hold(
-          place(block, start),
-          move(dx, dy, fast),
-          20 * PATIENCE,
-        );
-
-        expect(path[path.length - 1]).toEqual({
-          x: dx < 0 ? 1 : dx > 0 ? 12 : start.x,
-          y: dy < 0 ? 1 : dy > 0 ? 8 : start.y,
-        });
-        expect(inWalls(block, path)).toEqual([]);
-      }
-    },
-  );
-
-  // Every cell on the footprint's leading side matters, not only one corner or the middle.
-  const STRAIGHT = DIRECTIONS.filter(([, dx, dy]) => dx === 0 || dy === 0);
-  const leading = (p: Point, dx: number, dy: number): Point[] =>
-    footprint({ x: p.x + dx, y: p.y + dy }).filter(
-      (c) => !footprint(p).some((f) => f.x === c.x && f.y === c.y),
-    );
-  const middle = { x: 6, y: 5 };
-
-  it.each(STRAIGHT)(
-    "is stopped moving %s by a single wall cell anywhere along the footprint's leading side",
-    (_name, dx, dy) => {
-      const cells = leading(middle, dx, dy);
-      expect(cells).toHaveLength(SIZE);
-      for (const wall of cells) {
-        const maze = openExcept(16, 15, [wall]);
-        for (const fast of [false, true]) {
-          const path = hold(
-            place(maze, middle),
-            move(dx, dy, fast),
-            3 * PATIENCE,
-          );
-          expect(cellsMoved(path), `wall at ${wall.x},${wall.y}`).toBe(0);
-        }
-      }
-    },
-  );
-
-  it.each(STRAIGHT)(
-    "passes %s next to a wall cell just beside its leading side",
-    (_name, dx, dy) => {
-      // The cells diagonally beyond the two ends of the leading side: not in the way.
-      const ends = leading(middle, dx, dy);
-      const beside = [
-        { x: ends[0].x - Math.abs(dy), y: ends[0].y - Math.abs(dx) },
-        {
-          x: ends[ends.length - 1].x + Math.abs(dy),
-          y: ends[ends.length - 1].y + Math.abs(dx),
-        },
-      ];
-      const maze = openExcept(16, 15, beside);
-      const moved = stepUntilMoved(place(maze, middle), move(dx, dy));
-      expect(at(moved)).toEqual({ x: middle.x + dx, y: middle.y + dy });
-    },
-  );
-
-  // A 4 x 4 hole in the walls: the footprint fits, but there is nowhere to go.
-  const hole = wallsExcept(10, 10, footprint({ x: 3, y: 3 }));
-
-  it.each(DIRECTIONS)(
-    "cannot move %s out of a hole exactly its size",
-    (_name, dx, dy) => {
-      for (const fast of [false, true]) {
-        const path = hold(
-          place(hole, { x: 3, y: 3 }),
-          move(dx, dy, fast),
-          3 * PATIENCE,
-        );
-        expect(cellsMoved(path)).toBe(0);
-      }
-    },
-  );
-
-  // A corridor exactly as high as the footprint, rows 1 to 4, open from x = 1 to x = 20.
-  const corridor = createGrid(24, 6, ({ x, y }) =>
-    y >= 1 && y <= 4 && x >= 1 && x <= 20 ? "open" : "wall",
-  );
-
-  it("walks a corridor as high as itself to its end and stops at the wall", () => {
-    const path = hold(
-      place(corridor, { x: 1, y: 1 }),
-      move(1, 0),
-      40 * PATIENCE,
-    );
-    expect(path[path.length - 1]).toEqual({ x: 17, y: 1 });
-    expect(inWalls(corridor, path)).toEqual([]);
   });
 
-  it("stops at the first wall cell in its way, even a single one", () => {
-    const pillar = createGrid(24, 6, ({ x, y }) =>
-      cellAt(corridor, { x, y }) === "wall" || (x === 12 && y === 3)
-        ? "wall"
-        : "open",
-    );
-    const path = hold(place(pillar, { x: 1, y: 1 }), move(1, 0), 40 * PATIENCE);
-    expect(path[path.length - 1]).toEqual({ x: 8, y: 1 });
-    expect(inWalls(pillar, path)).toEqual([]);
+  it("covers 20 cells in a second, and 30 with fast held (60 ticks)", () => {
+    const slow = run(place(field, { x: 10, y: 10 }, 30), FORWARD, 60);
+    const rad = (30 * Math.PI) / 180;
+    expect(slow.vermazer.x).toBeCloseTo(10 + 20 * Math.cos(rad), 9);
+    expect(slow.vermazer.y).toBeCloseTo(10 + 20 * Math.sin(rad), 9);
+    const fast = run(place(field, { x: 10, y: 10 }, 30), FAST_FORWARD, 60);
+    expect(fast.vermazer.x).toBeCloseTo(10 + 30 * Math.cos(rad), 9);
+    expect(fast.vermazer.y).toBeCloseTo(10 + 30 * Math.sin(rad), 9);
   });
 
-  it("never covers a wall when a diagonal leads into one", () => {
-    // Up-right from (1, 1) in the corridor: the diagonal position always covers row 0.
-    const path = hold(
-      place(corridor, { x: 1, y: 1 }),
-      move(1, -1),
-      40 * PATIENCE,
-    );
-    expect(inWalls(corridor, path)).toEqual([]);
-    // It slides right along the top wall (2.2) to the end of the corridor.
-    expect(path[path.length - 1]).toEqual({ x: 17, y: 1 });
-  });
-
-  it("can move another way after being blocked", () => {
-    let state = place(block, start);
-    for (let tick = 0; tick < 20 * PATIENCE; tick++) {
-      state = step(state, move(1, 0));
+  it("moves on every tick, with no wait between steps", () => {
+    let state = place(field, centre, 0);
+    for (let tick = 1; tick <= 12; tick++) {
+      state = step(state, FORWARD);
+      expect(state.vermazer.x).toBeCloseTo(centre.x + tick * SPEED, 9);
     }
-    expect(at(state)).toEqual({ x: 12, y: 4 });
-
-    const turned = stepUntilMoved(state, move(-1, 0));
-    expect(at(turned)).toEqual({ x: 11, y: 4 });
   });
 });
 
-describe("2.2 Vermazer: a diagonal into a wall slides (2.10 footprint)", () => {
-  // An open grid with at most three wall cells. Holding a diagonal from P, the footprint can
-  // go to the diagonal position D, the horizontal position H or the vertical position V. Each
-  // of the three has one cell that neither of the others covers; a wall there shuts that
-  // position and no other. Neighbours wrap (2.1), so the Vermazer also starts in the corner its
-  // diagonal leaves through, with all three positions across the edges.
-  const W = 11;
-  const H = 10;
+describe("3D-3 Moving: a flush stop against a wall on each side", () => {
+  it("moving east, stops at x = c - 4 against wall column c", () => {
+    const maze = wallColumn(151, 151, 90);
+    const after = step(place(maze, { x: 85.9, y: 75 }, 0), FORWARD);
+    expect(after.vermazer.x).toBe(86);
+    expect(after.vermazer.y).toBeCloseTo(75, 9);
+    // Pushing on, it stays flush.
+    const on = run(after, FAST_FORWARD, 10);
+    expect(on.vermazer.x).toBe(86);
+  });
 
-  type Outcome = "diagonal" | "horizontal" | "vertical" | "stays";
-  const RULES: [
-    diagonal: boolean,
-    horizontal: boolean,
-    vertical: boolean,
-    outcome: Outcome,
-  ][] = [
-    [true, true, true, "diagonal"],
-    [true, true, false, "diagonal"],
-    [true, false, true, "diagonal"],
-    [true, false, false, "stays"], // a corner gap (2.1, 2.10)
-    [false, true, true, "horizontal"],
-    [false, true, false, "horizontal"],
-    [false, false, true, "vertical"],
-    [false, false, false, "stays"],
-  ];
+  it("moving west, stops at x = c + 1 against wall column c", () => {
+    const maze = wallColumn(151, 151, 60);
+    const after = step(place(maze, { x: 61.2, y: 75 }, 180), FORWARD);
+    expect(after.vermazer.x).toBe(61);
+    expect(after.vermazer.y).toBeCloseTo(75, 9);
+    expect(run(after, FAST_FORWARD, 10).vermazer.x).toBe(61);
+  });
 
-  const STARTS: [where: string, from: (dx: Axis, dy: Axis) => Point][] = [
-    ["in the middle", () => ({ x: 3, y: 3 })],
-    [
-      "across the edges",
-      (dx, dy) => ({ x: dx < 0 ? 0 : W - SIZE, y: dy < 0 ? 0 : H - SIZE }),
-    ],
-  ];
+  it("moving south, stops at y = r - 4 against wall row r", () => {
+    const maze = wallRow(151, 151, 90);
+    const after = step(place(maze, { x: 75, y: 85.9 }, 90), FORWARD);
+    expect(after.vermazer.y).toBe(86);
+    expect(after.vermazer.x).toBeCloseTo(75, 9);
+    expect(run(after, FAST_FORWARD, 10).vermazer.y).toBe(86);
+  });
 
-  // The one cell that only D, only H or only V covers.
-  function onlyCells(p: Point, dx: number, dy: number) {
-    const newCol = dx > 0 ? p.x + SIZE : p.x - 1;
-    const newRow = dy > 0 ? p.y + SIZE : p.y - 1;
-    return {
-      diagonal: { x: newCol, y: newRow },
-      horizontal: { x: newCol, y: dy > 0 ? p.y : p.y + SIZE - 1 },
-      vertical: { x: dx > 0 ? p.x : p.x + SIZE - 1, y: newRow },
-    };
-  }
+  it("moving north, stops at y = r + 1 against wall row r", () => {
+    const maze = wallRow(151, 151, 60);
+    const after = step(place(maze, { x: 75, y: 61.2 }, 270), FORWARD);
+    expect(after.vermazer.y).toBe(61);
+    expect(after.vermazer.x).toBeCloseTo(75, 9);
+    expect(run(after, FAST_FORWARD, 10).vermazer.y).toBe(61);
+  });
 
-  const word = (open: boolean): string => (open ? "open" : "shut");
+  it("moving back or strafing into a wall stops flush the same way", () => {
+    const east = wallColumn(151, 151, 90);
+    // Facing west, back moves east.
+    expect(
+      step(place(east, { x: 85.9, y: 75 }, 180), keys({ forward: -1 })).vermazer
+        .x,
+    ).toBe(86);
+    // Facing north, strafing right moves east.
+    expect(
+      step(place(east, { x: 85.9, y: 75 }, 270), keys({ strafe: 1 })).vermazer
+        .x,
+    ).toBe(86);
+  });
 
-  const cases = DIAGONALS.flatMap(([name, dx, dy]) =>
-    STARTS.flatMap(([where, from]) =>
-      RULES.map(
-        ([diagonal, horizontal, vertical, outcome]) =>
-          [
-            `${name} ${where}, diagonal ${word(diagonal)}, horizontal ${word(horizontal)}, vertical ${word(vertical)}: ${outcome}`,
-            dx,
-            dy,
-            from(dx, dy),
-            diagonal,
-            horizontal,
-            vertical,
-            outcome,
-          ] as const,
-      ),
-    ),
-  );
+  it("is stopped by a single wall cell that the footprint would overlap", () => {
+    const maze = openExcept(151, 151, [{ x: 90, y: 78 }]);
+    // Rows 75.5 to 79.5 overlap row 78.
+    const after = step(place(maze, { x: 85.9, y: 75.5 }, 0), FAST_FORWARD);
+    expect(after.vermazer.x).toBe(86);
+  });
 
-  it.each(cases)(
-    "%s",
-    (_name, dx, dy, from, diagonal, horizontal, vertical, outcome) => {
-      const only = onlyCells(from, dx, dy);
-      const walls: Point[] = [];
-      if (!diagonal) walls.push(only.diagonal);
-      if (!horizontal) walls.push(only.horizontal);
-      if (!vertical) walls.push(only.vertical);
-      const maze = openExcept(W, H, walls);
+  it("passes a wall cell it would only touch along an edge or at a corner", () => {
+    const maze = openExcept(151, 151, [{ x: 90, y: 78 }]);
+    // Rows 74 to 78 end where row 78 begins: they share only an edge with it.
+    const by = run(place(maze, { x: 85.9, y: 74 }, 0), FAST_FORWARD, 4);
+    expectAt(by, { x: 87.9, y: 74 });
+    // Flush beside a wall column, it moves along it.
+    const along = run(
+      place(wallColumn(151, 151, 90), { x: 86, y: 75 }, 90),
+      FORWARD,
+      6,
+    );
+    expectAt(along, { x: 86, y: 77 });
+  });
 
-      // The test's own check that each wall shuts exactly the position it is meant to.
-      expect(fits(maze, { x: from.x + dx, y: from.y + dy })).toBe(diagonal);
-      expect(fits(maze, { x: from.x + dx, y: from.y })).toBe(horizontal);
-      expect(fits(maze, { x: from.x, y: from.y + dy })).toBe(vertical);
-
-      for (const fast of [false, true]) {
-        const start = place(maze, from);
-        if (outcome === "stays") {
-          const path = hold(start, move(dx, dy, fast), 3 * PATIENCE);
-          expect(cellsMoved(path)).toBe(0);
-          continue;
-        }
-        const target =
-          outcome === "diagonal"
-            ? { x: from.x + dx, y: from.y + dy }
-            : outcome === "horizontal"
-              ? { x: from.x + dx, y: from.y }
-              : { x: from.x, y: from.y + dy };
-        const moved = stepUntilMoved(start, move(dx, dy, fast));
-        expect(at(moved)).toEqual({ x: mod(target.x, W), y: mod(target.y, H) });
-      }
-    },
-  );
-
-  // Down-right from (1, 1): the upper corridor (rows 1 to 4) is open from x = 1 to 20, the
-  // lower one (rows 5 to 8) only from x = 10. The Vermazer slides right along the wall below it
-  // until the footprint can step down diagonally at x = 9, steps diagonally to (13, 5), where
-  // the bottom wall stops the diagonal, and slides right to the end at x = 17.
-  const ledge = createGrid(22, 10, ({ x, y }) =>
-    x >= 1 && x <= 20 && ((y >= 1 && y <= 4) || (y >= 5 && y <= 8 && x >= 10))
-      ? "open"
-      : "wall",
-  );
-  const ledgePath: Point[] = [
-    ...Array.from({ length: 9 }, (_, i) => ({ x: 1 + i, y: 1 })),
-    { x: 10, y: 2 },
-    { x: 11, y: 3 },
-    { x: 12, y: 4 },
-    { x: 13, y: 5 },
-    { x: 14, y: 5 },
-    { x: 15, y: 5 },
-    { x: 16, y: 5 },
-    { x: 17, y: 5 },
-  ];
-
-  it.each([false, true])(
-    "slides along a wall and steps diagonally again where it ends (fast: %s)",
-    (fast) => {
-      const path = hold(
-        place(ledge, { x: 1, y: 1 }),
-        move(1, 1, fast),
-        40 * PATIENCE,
-      );
-      expect(distinct(path)).toEqual(ledgePath);
-    },
-  );
-
-  it.each([false, true])(
-    "slides vertically along a wall when the horizontal position is shut too (fast: %s)",
-    (fast) => {
-      // The same corridors mirrored on their diagonal: the walls now block the horizontal step.
-      const transposed = createGrid(ledge.height, ledge.width, ({ x, y }) =>
-        cellAt(ledge, { x: y, y: x }),
-      );
-      const path = hold(
-        place(transposed, { x: 1, y: 1 }),
-        move(1, 1, fast),
-        40 * PATIENCE,
-      );
-      expect(distinct(path)).toEqual(
-        ledgePath.map(({ x, y }) => ({ x: y, y: x })),
-      );
-    },
-  );
-
-  // Corridors exactly as wide as the footprint; they wrap round at their ends.
-  const across = createGrid(151, 6, ({ y }) =>
-    y >= 1 && y <= SIZE ? "open" : "wall",
-  );
-  const downwards = createGrid(6, 151, ({ x }) =>
-    x >= 1 && x <= SIZE ? "open" : "wall",
-  );
-
-  it.each(DIAGONALS)(
-    "slides %s along a corridor as one normal step at a time, tick for tick",
-    (_name, dx, dy) => {
-      for (const fast of [false, true]) {
-        const sideways = hold(
-          place(across, { x: 75, y: 1 }),
-          move(dx, dy, fast),
-          PATIENCE,
-        );
-        const straight = hold(
-          place(across, { x: 75, y: 1 }),
-          move(dx, 0, fast),
-          PATIENCE,
-        );
-        expect(cellsMoved(straight)).toBeGreaterThanOrEqual(2);
-        expect(sideways).toEqual(straight);
-
-        const upOrDown = hold(
-          place(downwards, { x: 1, y: 75 }),
-          move(dx, dy, fast),
-          PATIENCE,
-        );
-        const vertical = hold(
-          place(downwards, { x: 1, y: 75 }),
-          move(0, dy, fast),
-          PATIENCE,
-        );
-        expect(cellsMoved(vertical)).toBeGreaterThanOrEqual(2);
-        expect(upOrDown).toEqual(vertical);
-      }
-    },
-  );
-
-  it.each(DIAGONALS)(
-    "takes a diagonal step %s as often as a straight step",
-    (_name, dx, dy) => {
-      for (const fast of [false, true]) {
-        const diagonal = hold(
-          place(field, centre),
-          move(dx, dy, fast),
-          PATIENCE,
-        );
-        const straight = hold(
-          place(field, centre),
-          move(dx, 0, fast),
-          PATIENCE,
-        );
-        expect(cellsMoved(diagonal)).toBeGreaterThanOrEqual(2);
-        expect(moveTicks(diagonal)).toEqual(moveTicks(straight));
-      }
-    },
-  );
-});
-
-describe("2.1 Maze: no corner gaps for the Vermazer's footprint (2.10)", () => {
-  // Two 4 x 4 holes that overlap diagonally: the footprint fits in each, but between them
-  // both straight positions cover a wall, so the walls touch at a corner in the way.
-  function rooms(width: number, height: number, a: Point): Grid {
-    return wallsExcept(width, height, [
-      ...footprint(a),
-      ...footprint({ x: a.x + 1, y: a.y + 1 }),
+  it("never lets the exact footprint overlap a wall while pushing into one at any heading", () => {
+    const maze = openExcept(151, 151, [
+      { x: 80, y: 74 },
+      { x: 80, y: 75 },
+      { x: 76, y: 80 },
+      { x: 70, y: 76 },
+      { x: 74, y: 70 },
     ]);
-  }
-
-  it.each([false, true])(
-    "cannot pass diagonally between two walls that touch at a corner (fast: %s)",
-    (fast) => {
-      const maze = rooms(12, 11, { x: 3, y: 3 });
-      expect(fits(maze, { x: 4, y: 4 })).toBe(true);
-
-      const down = hold(
-        place(maze, { x: 3, y: 3 }),
-        move(1, 1, fast),
-        4 * PATIENCE,
-      );
-      expect(cellsMoved(down)).toBe(0);
-      const up = hold(
-        place(maze, { x: 4, y: 4 }),
-        move(-1, -1, fast),
-        4 * PATIENCE,
-      );
-      expect(cellsMoved(up)).toBe(0);
-    },
-  );
-
-  it.each([false, true])(
-    "cannot pass through a corner gap across the edges (fast: %s)",
-    (fast) => {
-      // One hole has its top-left cell in the grid's bottom-right corner, the other in its
-      // top-left corner, so the diagonal step between them crosses two edges.
-      const W = 12;
-      const H = 11;
-      const maze = rooms(W, H, { x: W - 1, y: H - 1 });
-      expect(fits(maze, { x: W - 1, y: H - 1 })).toBe(true);
-      expect(fits(maze, { x: 0, y: 0 })).toBe(true);
-
-      const downRight = hold(
-        place(maze, { x: W - 1, y: H - 1 }),
-        move(1, 1, fast),
-        4 * PATIENCE,
-      );
-      expect(cellsMoved(downRight)).toBe(0);
-      const upLeft = hold(
-        place(maze, { x: 0, y: 0 }),
-        move(-1, -1, fast),
-        4 * PATIENCE,
-      );
-      expect(cellsMoved(upLeft)).toBe(0);
-    },
-  );
-
-  it.each([false, true])(
-    "passes diagonally once one straight position opens (fast: %s)",
-    (fast) => {
-      // The same holes with the cell that shuts the horizontal position opened.
-      const maze = createGrid(12, 11, ({ x, y }) =>
-        x === 7 && y === 3
-          ? "open"
-          : cellAt(rooms(12, 11, { x: 3, y: 3 }), { x, y }),
-      );
-      const moved = stepUntilMoved(
-        place(maze, { x: 3, y: 3 }),
-        move(1, 1, fast),
-      );
-      expect(at(moved)).toEqual({ x: 4, y: 4 });
-    },
-  );
-});
-
-describe("2.2 Vermazer: staying put does not use up a step", () => {
-  // A dead end: a corridor as high as the footprint, open from x = 75 rightwards, with the
-  // Vermazer at its closed end, so all of these directions keep it where it is.
-  const deadEnd = createGrid(151, 6, ({ x, y }) =>
-    y >= 1 && y <= SIZE && x >= 75 ? "open" : "wall",
-  );
-  const end = { x: 75, y: 1 };
-  const BLOCKED: [name: string, dx: Axis, dy: Axis][] = [
-    ["left", -1, 0],
-    ["up", 0, -1],
-    ["down", 0, 1],
-    ["up-left", -1, -1],
-    ["down-left", -1, 1],
-  ];
-
-  it.each(BLOCKED)(
-    "holding %s against the wall does not delay the next step",
-    (_name, dx, dy) => {
-      for (const fast of [false, true]) {
-        let blocked = place(deadEnd, end);
-        let idle = blocked;
-        for (let ticks = 1; ticks <= PATIENCE; ticks++) {
-          blocked = step(blocked, move(dx, dy, fast));
-          idle = step(idle, move(0, 0, fast));
-          expect(at(blocked)).toEqual(end);
-
-          // Turning to the open side after `ticks` ticks against the wall moves the Vermazer
-          // no later than after the same time with no direction held.
-          const right = move(1, 0, fast);
-          const afterIdle = ticksToFirstMove(idle, right);
-          expect(afterIdle).toBeLessThan(Infinity);
-          expect(ticksToFirstMove(blocked, right)).toBeLessThanOrEqual(
-            afterIdle,
-          );
+    let moved = 0;
+    for (let h = 0; h < 360; h += 7.5) {
+      let state = place(maze, { x: 75, y: 75 }, h);
+      for (let tick = 0; tick < 30; tick++) {
+        const before = state.vermazer;
+        state = step(state, FAST_FORWARD);
+        expect(overlapsWall(maze, state.vermazer), `heading ${h}`).toBe(false);
+        if (state.vermazer.x !== before.x || state.vermazer.y !== before.y) {
+          moved++;
         }
       }
-    },
-  );
+    }
+    // Guard: it did move, and reached the walls.
+    expect(moved).toBeGreaterThan(48 * 5);
+  });
 });
 
-describe("2.1 Maze / 2.2 Vermazer: the footprint wraps around at all four edges", () => {
-  // An open field with walls nowhere; the Vermazer's position crosses an edge.
-  const W = 13;
-  const H = 11;
-  const open = createGrid(W, H, () => "open");
-
-  const crossings: [
-    edge: string,
-    from: Point,
-    dx: Axis,
-    dy: Axis,
-    to: Point,
-  ][] = [
-    ["left", { x: 0, y: 3 }, -1, 0, { x: W - 1, y: 3 }],
-    ["right", { x: W - 1, y: 3 }, 1, 0, { x: 0, y: 3 }],
-    ["top", { x: 4, y: 0 }, 0, -1, { x: 4, y: H - 1 }],
-    ["bottom", { x: 4, y: H - 1 }, 0, 1, { x: 4, y: 0 }],
-    // Diagonals that cross one edge only.
-    ["left edge up-left", { x: 0, y: 3 }, -1, -1, { x: W - 1, y: 2 }],
-    ["right edge down-right", { x: W - 1, y: 3 }, 1, 1, { x: 0, y: 4 }],
-    ["top edge up-right", { x: 4, y: 0 }, 1, -1, { x: 5, y: H - 1 }],
-    ["bottom edge down-left", { x: 4, y: H - 1 }, -1, 1, { x: 3, y: 0 }],
-    // Diagonals through the four corners, crossing two edges at once.
-    ["top-left corner", { x: 0, y: 0 }, -1, -1, { x: W - 1, y: H - 1 }],
-    ["top-right corner", { x: W - 1, y: 0 }, 1, -1, { x: 0, y: H - 1 }],
-    ["bottom-left corner", { x: 0, y: H - 1 }, -1, 1, { x: W - 1, y: 0 }],
-    ["bottom-right corner", { x: W - 1, y: H - 1 }, 1, 1, { x: 0, y: 0 }],
-  ];
-
-  it.each(crossings)("crosses the %s", (_edge, from, dx, dy, to) => {
-    for (const fast of [false, true]) {
-      const moved = stepUntilMoved(place(open, from), move(dx, dy, fast));
-      expect(at(moved)).toEqual(to);
+describe("3D-3 Moving: sliding along a wall at 30 and 60 degrees", () => {
+  it.each([
+    [30, Math.sin((30 * Math.PI) / 180) * SPEED],
+    [60, Math.sin((60 * Math.PI) / 180) * SPEED],
+  ])("facing %d into a wall to the east, it slides south along it", (h, dy) => {
+    let state = place(wallColumn(151, 151, 90), { x: 86, y: 75 }, h);
+    for (let tick = 1; tick <= 6; tick++) {
+      state = step(state, FORWARD);
+      expect(state.vermazer.x).toBe(86);
+      expect(state.vermazer.y).toBeCloseTo(75 + tick * dy, 9);
     }
   });
 
-  it.each([false, true])(
-    "keeps the Vermazer's position inside the grid on a long walk (fast: %s)",
-    (fast) => {
-      for (const [, dx, dy] of DIRECTIONS) {
-        const path = hold(
-          place(open, { x: 4, y: 3 }),
-          move(dx, dy, fast),
-          10 * PATIENCE,
-        );
-        for (const p of path) {
-          expect(Number.isInteger(p.x) && Number.isInteger(p.y)).toBe(true);
-          expect(p.x).toBeGreaterThanOrEqual(0);
-          expect(p.x).toBeLessThan(W);
-          expect(p.y).toBeGreaterThanOrEqual(0);
-          expect(p.y).toBeLessThan(H);
-        }
-        // Walking on and on, the Vermazer goes round the grid more than once.
-        expect(cellsMoved(path)).toBeGreaterThan(Math.max(W, H));
+  it.each([
+    [30, Math.cos((30 * Math.PI) / 180) * SPEED],
+    [60, Math.cos((60 * Math.PI) / 180) * SPEED],
+  ])("facing %d into a wall to the south, it slides east along it", (h, dx) => {
+    let state = place(wallRow(151, 151, 90), { x: 75, y: 86 }, h);
+    for (let tick = 1; tick <= 6; tick++) {
+      state = step(state, FORWARD);
+      expect(state.vermazer.y).toBe(86);
+      expect(state.vermazer.x).toBeCloseTo(75 + tick * dx, 9);
+    }
+  });
+
+  it.each([
+    [210, 60, "west", "north"],
+    [240, 60, "west", "north"],
+  ])(
+    "facing %d into a wall column at %d to the %s, it slides %s along it",
+    (h, column) => {
+      let state = place(
+        wallColumn(151, 151, column),
+        { x: column + 1, y: 75 },
+        h,
+      );
+      const dy = Math.sin((h * Math.PI) / 180) * SPEED;
+      for (let tick = 1; tick <= 6; tick++) {
+        state = step(state, FORWARD);
+        expect(state.vermazer.x).toBe(column + 1);
+        expect(state.vermazer.y).toBeCloseTo(75 + tick * dy, 9);
       }
     },
   );
 
-  // A wall line across the grid, and a Vermazer whose next position would put a footprint cell
-  // on it across an edge: by the leading side wrapping, or with the footprint itself already
-  // split over the edge.
-  const BLOCKS: [
-    name: string,
-    wall: (p: Point) => boolean,
-    from: Point,
-    dx: Axis,
-    dy: Axis,
-  ][] = [
-    [
-      "left, the wall on the far side",
-      ({ x }) => x === W - 1,
-      { x: 0, y: 3 },
-      -1,
-      0,
-    ],
-    [
-      "right, the wall on the far side",
-      ({ x }) => x === 0,
-      { x: W - SIZE, y: 3 },
-      1,
-      0,
-    ],
-    [
-      "up, the wall on the far side",
-      ({ y }) => y === H - 1,
-      { x: 4, y: 0 },
-      0,
-      -1,
-    ],
-    [
-      "down, the wall on the far side",
-      ({ y }) => y === 0,
-      { x: 4, y: H - SIZE },
-      0,
-      1,
-    ],
-    [
-      "right, the footprint split over the edge",
-      ({ x }) => x === 2,
-      { x: W - 2, y: 3 },
-      1,
-      0,
-    ],
-    [
-      "left, the footprint split over the edge",
-      ({ x }) => x === W - 3,
-      { x: W - 2, y: 3 },
-      -1,
-      0,
-    ],
-    [
-      "down, the footprint split over the edge",
-      ({ y }) => y === 2,
-      { x: 4, y: H - 2 },
-      0,
-      1,
-    ],
-    [
-      "up, the footprint split over the edge",
-      ({ y }) => y === H - 3,
-      { x: 4, y: H - 2 },
-      0,
-      -1,
-    ],
-  ];
-
-  it.each(BLOCKS)("is blocked moving %s", (_name, wall, from, dx, dy) => {
-    const walled = createGrid(W, H, (p) => (wall(p) ? "wall" : "open"));
-    expect(fits(walled, from)).toBe(true);
-    for (const fast of [false, true]) {
-      const path = hold(place(walled, from), move(dx, dy, fast), 3 * PATIENCE);
-      expect(cellsMoved(path)).toBe(0);
+  it("coming at 30 degrees from further off, it reaches the wall, stops flush and slides on", () => {
+    const rad = (30 * Math.PI) / 180;
+    let state = place(wallColumn(151, 151, 90), { x: 85, y: 75 }, 30);
+    let flush = 0;
+    for (let tick = 1; tick <= 12; tick++) {
+      state = step(state, FORWARD);
+      const free = 85 + tick * Math.cos(rad) * SPEED;
+      if (free < 86) {
+        expect(state.vermazer.x).toBeCloseTo(free, 9);
+      } else {
+        expect(state.vermazer.x).toBe(86);
+        flush++;
+      }
+      expect(state.vermazer.y).toBeCloseTo(
+        75 + tick * Math.sin(rad) * SPEED,
+        9,
+      );
     }
+    expect(flush).toBeGreaterThan(0);
   });
 
-  it.each(BLOCKS)(
-    "moves the other way from the same place (%s)",
-    (_name, wall, from, dx, dy) => {
-      const walled = createGrid(W, H, (p) => (wall(p) ? "wall" : "open"));
-      const moved = stepUntilMoved(
-        place(walled, from),
-        move((0 - dx) as Axis, (0 - dy) as Axis),
+  it("moves x first, then y: at a wall corner ahead on the diagonal", () => {
+    // Facing 45 with fast held, from (25.9, 19.9) the move is about (0.354, 0.354). The x move
+    // (rows 19.9 to 23.9) misses the wall cell (30, 24); the y move, from the new x, would
+    // overlap it, so y stops flush at 20. Moving y first would end at x = 26 instead.
+    const maze = openExcept(64, 48, [{ x: 30, y: 24 }]);
+    const after = step(
+      place(maze, { x: 25.9, y: 19.9 }, 45),
+      keys({ forward: 1, fast: true }),
+    );
+    expect(after.vermazer.x).toBeCloseTo(25.9 + FAST_SPEED * Math.SQRT1_2, 9);
+    expect(after.vermazer.y).toBe(20);
+  });
+});
+
+describe("2.1 Maze / 3D-3: the footprint cannot pass through a corner gap", () => {
+  // Wall cells at (30, 20) and (26, 24): from (26, 20) the footprint has room one cell down and
+  // right, but not right or down: a corner gap (2.1).
+  const maze = openExcept(64, 48, [
+    { x: 30, y: 20 },
+    { x: 26, y: 24 },
+  ]);
+
+  it.each([20, 45, 70])(
+    "facing %d into the gap, it stops flush at (26, 20) and stays there",
+    (h) => {
+      let state = place(maze, { x: 25.9, y: 19.9 }, h);
+      for (let tick = 0; tick < 60; tick++) {
+        state = step(state, keys({ forward: 1, fast: tick % 2 === 0 }));
+        expect(state.vermazer.x).toBeLessThanOrEqual(26);
+        expect(state.vermazer.y).toBeLessThanOrEqual(20);
+      }
+      expect(state.vermazer.x).toBe(26);
+      expect(state.vermazer.y).toBe(20);
+    },
+  );
+
+  it("never gets past it with forward and strafe at once, turning a little each tick", () => {
+    let state = place(maze, { x: 24, y: 18 }, 0);
+    for (let tick = 0; tick < 240; tick++) {
+      state = step(
+        state,
+        keys({ forward: 1, strafe: 1, turn: tick % 20 < 10 ? 1 : -1 }),
       );
-      expect(at(moved)).toEqual({
-        x: mod(from.x - dx, W),
-        y: mod(from.y - dy, H),
+      expect(state.vermazer.x).toBeLessThanOrEqual(26);
+      expect(state.vermazer.y).toBeLessThanOrEqual(20);
+      expect(overlapsWall(maze, state.vermazer)).toBe(false);
+    }
+    // It got to the gap, and stopped there.
+    expect(state.vermazer.x).toBe(26);
+    expect(state.vermazer.y).toBe(20);
+  });
+});
+
+describe("3D-3 Moving: wrap-around at all four edges", () => {
+  const open = createGrid(64, 48, () => "open");
+
+  it.each([
+    ["east", { x: 63.8, y: 20 }, 0, { x: 0.3, y: 20 }],
+    ["west", { x: 0.2, y: 20 }, 180, { x: 63.7, y: 20 }],
+    ["south", { x: 30, y: 47.8 }, 90, { x: 30, y: 0.3 }],
+    ["north", { x: 30, y: 0.2 }, 270, { x: 30, y: 47.7 }],
+  ] as const)("over the %s edge", (_name, from, h, to) => {
+    const after = step(place(open, from, h), FAST_FORWARD);
+    expectAt(after, to);
+  });
+
+  it("over a corner, both at once", () => {
+    const after = step(
+      place(open, { x: 63.8, y: 47.8 }, 45),
+      keys({ forward: 1, fast: true }),
+    );
+    const d = FAST_SPEED * Math.SQRT1_2;
+    expectAt(after, { x: mod(63.8 + d, 64), y: mod(47.8 + d, 48) });
+  });
+
+  it.each([
+    ["east", wallColumn(64, 48, 2), { x: 61.9, y: 20 }, 0, { x: 62, y: 20 }],
+    ["west", wallColumn(64, 48, 63), { x: 0.4, y: 20 }, 180, { x: 0, y: 20 }],
+    ["south", wallRow(64, 48, 2), { x: 30, y: 45.9 }, 90, { x: 30, y: 46 }],
+    ["north", wallRow(64, 48, 47), { x: 30, y: 0.4 }, 270, { x: 30, y: 0 }],
+  ] as const)(
+    "stops flush against a wall across the %s edge",
+    (_name, maze, from, h, to) => {
+      const after = step(place(maze, from, h), FAST_FORWARD);
+      expectAt(after, to);
+      // Exactly flush (0 and -0 both count as 0).
+      const flush = h === 0 || h === 180 ? after.vermazer.x : after.vermazer.y;
+      expect(flush === (h === 0 || h === 180 ? to.x : to.y)).toBe(true);
+    },
+  );
+
+  it.each([
+    [{ x: 0, y: 20 }, 90],
+    [{ x: 0, y: 20 }, 270],
+    [{ x: 30, y: 0 }, 0],
+    [{ x: 30, y: 0 }, 180],
+  ])(
+    "keeps 0 <= x < width and 0 <= y < height when moving along an edge (%o, heading %d)",
+    (from, h) => {
+      let state = place(open, from, h);
+      for (let tick = 0; tick < 30; tick++) {
+        state = step(state, FORWARD);
+        const { x, y } = state.vermazer;
+        expect(x).toBeGreaterThanOrEqual(0);
+        expect(x).toBeLessThan(64);
+        expect(y).toBeGreaterThanOrEqual(0);
+        expect(y).toBeLessThan(48);
+      }
+      // 30 ticks at 1/3 of a cell: 10 cells along the edge.
+      const rad = (h * Math.PI) / 180;
+      expectAt(state, {
+        x: mod(from.x + 10 * Math.cos(rad), 64),
+        y: mod(from.y + 10 * Math.sin(rad), 48),
       });
     },
   );
 
-  it("never covers a wall diagonally across a corner, and slides instead", () => {
-    // The only wall is the bottom-right cell. Up-left from (0, 0) the diagonal position
-    // (W - 1, H - 1) covers it; the horizontal position (W - 1, 0) does not.
-    const walled = openExcept(W, H, [{ x: W - 1, y: H - 1 }]);
-    const moved = stepUntilMoved(place(walled, { x: 0, y: 0 }), move(-1, -1));
-    expect(at(moved)).toEqual({ x: W - 1, y: 0 });
+  it("goes round and round a small field on a straight line", () => {
+    const rad = (30 * Math.PI) / 180;
+    let state = place(open, { x: 10, y: 10 }, 30);
+    for (let tick = 1; tick <= 600; tick++) {
+      state = step(state, FAST_FORWARD);
+      expectAt(state, {
+        x: mod(10 + tick * FAST_SPEED * Math.cos(rad), 64),
+        y: mod(10 + tick * FAST_SPEED * Math.sin(rad), 48),
+      });
+    }
+  });
+});
 
-    const path = hold(
-      place(walled, { x: 0, y: 0 }),
-      move(-1, -1),
-      3 * PATIENCE,
-    );
-    expect(inWalls(walled, path)).toEqual([]);
+describe("3D-3 Position and heading: the grid position", () => {
+  const maze = createGrid(256, 240, () => "open");
+
+  it.each([
+    [
+      { x: 10, y: 20 },
+      { x: 10, y: 20 },
+    ],
+    [
+      { x: 10.4999, y: 20.5 },
+      { x: 10, y: 21 },
+    ],
+    [
+      { x: 10.5, y: 20.4999 },
+      { x: 11, y: 20 },
+    ],
+    [
+      { x: 0.2, y: 0.49 },
+      { x: 0, y: 0 },
+    ],
+    [
+      { x: 255.4, y: 239.4 },
+      { x: 255, y: 239 },
+    ],
+    [
+      { x: 255.5, y: 239.5 },
+      { x: 0, y: 0 },
+    ],
+    [
+      { x: 255.9, y: 100.5 },
+      { x: 0, y: 101 },
+    ],
+  ])("of %o is %o: rounded with Math.round, wrapped", (p, want) => {
+    expect(vermazerModule.gridPosition(maze, p)).toEqual(want);
+  });
+
+  it("is what the game reads for the Vermazer's position after it moved", () => {
+    const state = run(place(field, centre, 0), FORWARD, 2);
+    expect(state.vermazer.x).toBeCloseTo(centre.x + 2 * SPEED, 9);
+    expect(vermazerModule.gridPosition(state.maze, state.vermazer)).toEqual({
+      x: centre.x + 1,
+      y: centre.y,
+    });
+  });
+});
+
+describe("3D-12 Interim behaviour: until WP 07, deadly walls block like walls", () => {
+  it.each(["M1", "R5", "Z9"])(
+    "at %s, a Vermazer pushing into a wall stops flush and stays in play",
+    (skill) => {
+      const maze = wallColumn(151, 151, 90);
+      const start = place(maze, { x: 85.9, y: 75 }, 0, skill);
+      expect(start.skill).toBe(skill);
+      let state = start;
+      for (let tick = 0; tick < 20; tick++) {
+        state = step(
+          state,
+          keys({ forward: 1, strafe: tick % 2 === 0 ? 0 : 1 }),
+        );
+        expect(state.vermazer.x).toBe(86);
+        expect(state.respawn).toBe(0);
+        expect(state.lives).toBe(start.lives);
+      }
+    },
+  );
+
+  it("moves the same at M as at A, wall for wall", () => {
+    const maze = openExcept(64, 48, [
+      { x: 30, y: 20 },
+      { x: 26, y: 24 },
+      { x: 20, y: 30 },
+    ]);
+    let a = place(maze, { x: 22, y: 22 }, 10);
+    let m = place(maze, { x: 22, y: 22 }, 10, "M5");
+    for (let tick = 0; tick < 120; tick++) {
+      const input = keys({
+        forward: 1,
+        strafe: tick % 40 < 20 ? 1 : -1,
+        turn: 3,
+        fast: tick % 3 === 0,
+      });
+      a = step(a, input);
+      m = step(m, input);
+      expect(m.vermazer).toEqual(a.vermazer);
+      expect(m.lives).toBe(a.lives);
+    }
+    // Guard: it moved about, into the walls of the corner gap.
+    expect(a.vermazer.x).not.toBe(22);
+    expectHeading(a, 10);
   });
 });
 
 describe("4.3 step(state, input) with movement", () => {
   it("does not change the state it is given", () => {
-    const state = place(field, centre);
+    const state = place(field, centre, 30);
     const before = structuredClone(state);
-    for (const [, dx, dy] of DIRECTIONS) {
-      step(state, move(dx, dy, true));
-    }
+    step(state, keys({ forward: 1, strafe: -1, turn: 12, fast: true }));
     expect(state).toEqual(before);
   });
 
   it("does not change the input it is given", () => {
-    const input = move(1, -1, true);
+    const input = keys({ forward: 1, strafe: -1, turn: 12, fast: true });
     const before = structuredClone(input);
     step(place(field, centre), input);
     expect(input).toEqual(before);
@@ -961,9 +823,13 @@ describe("4.3 step(state, input) with movement", () => {
   it("gives the same next state for the same state and input", () => {
     let a = createGame(21);
     let b = createGame(21);
-    for (let tick = 0; tick < 4 * PATIENCE; tick++) {
-      const [, dx, dy] = DIRECTIONS[Math.floor(tick / 10) % DIRECTIONS.length];
-      const input = move(dx, dy, tick % 3 === 0);
+    for (let tick = 0; tick < 240; tick++) {
+      const input = keys({
+        forward: ([1, 0, -1] as const)[Math.floor(tick / 20) % 3],
+        strafe: ([0, 1, -1, 0] as const)[Math.floor(tick / 15) % 4],
+        turn: (tick % 7) - 3,
+        fast: tick % 3 === 0,
+      });
       a = step(a, input);
       b = step(b, input);
     }
@@ -973,10 +839,11 @@ describe("4.3 step(state, input) with movement", () => {
   it("keeps the maze unchanged while the Vermazer moves", () => {
     const game = createGame(4);
     let state = game;
-    for (const [, dx, dy] of DIRECTIONS) {
-      for (let tick = 0; tick < PATIENCE; tick++) {
-        state = step(state, move(dx, dy, true));
-      }
+    for (let tick = 0; tick < 480; tick++) {
+      state = step(
+        state,
+        keys({ forward: 1, turn: tick % 60 === 0 ? 45 : 0, fast: true }),
+      );
     }
     expect(state.maze).toEqual(game.maze);
   });

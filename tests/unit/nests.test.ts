@@ -9,6 +9,7 @@ import {
 } from "../../src/core/state";
 // Spec 2.7 (WP 13): these tests go on after a level is cleared; see play-on.ts.
 import { playOn as step } from "../play-on";
+import { aim } from "../aim";
 
 // Spec 2.3, 2.5, 2.6, 2.10, 4.3, 6.2 and 9.1 WP 09: nests.
 //
@@ -32,7 +33,7 @@ import { playOn as step } from "../play-on";
 // The fixed spawn interval is a tunable constant the spec does not give, so the tests measure
 // it, and allow up to 10 minutes of game time for spawning to fill the map.
 
-type Axis = InputState["moveX"];
+type Axis = -1 | 0 | 1;
 type Direction = [name: string, dx: Axis, dy: Axis];
 type Nest = GameState["nests"][number];
 
@@ -130,8 +131,10 @@ function same(a: Point, b: Point): boolean {
   return a.x === b.x && a.y === b.y;
 }
 
-function fire(dx: Axis, dy: Axis): InputState {
-  return { ...NO_INPUT, fireX: dx, fireY: dy };
+// Spec 3D-12 (until WP 11): turns the Vermazer in `state` to face (dx, dy) and fires, so that
+// the shot of 2.5 goes that way.
+function fire(state: GameState, dx: Axis, dy: Axis): InputState {
+  return aim(state, [dx, dy]);
 }
 
 // Spec 2.10: where a Vermazer's shot appears, not wrapped.
@@ -443,7 +446,7 @@ describe("2.3 Nests: withstand 19 hits, the 20th destroys the nest (2.5, 6.2)", 
       let destroyedAt = -1;
       for (let tick = 1; tick <= (HITS + 5) * FIRE_TICKS; tick++) {
         const before = state;
-        state = alone(state, fire(dx, dy));
+        state = alone(state, fire(state, dx, dy));
         const was = nestAt(before, at);
         const now = nestAt(state, at);
         if (was === undefined) {
@@ -493,7 +496,7 @@ describe("2.3 Nests: withstand 19 hits, the 20th destroys the nest (2.5, 6.2)", 
       for (let tick = 0; tick < FIRE_TICKS - 1; tick++) {
         const before = state;
         // Holds the fire key only until one shot is fired.
-        state = step(state, shots === 0 ? fire(1, 0) : NO_INPUT);
+        state = step(state, shots === 0 ? fire(state, 1, 0) : NO_INPUT);
         if (firedThisTick(before, state)) shots++;
       }
       expect(shots).toBe(1);
@@ -523,7 +526,7 @@ describe("2.3 Nests: withstand 19 hits, the 20th destroys the nest (2.5, 6.2)", 
       let state = arena(room, centre, [at]);
       let passed = false;
       for (let tick = 0; tick < 60; tick++) {
-        state = step(state, tick === 0 ? fire(0, -1) : NO_INPUT);
+        state = step(state, tick === 0 ? fire(state, 0, -1) : NO_INPUT);
         if (state.shots.some((s) => s.y < at.y)) passed = true;
       }
       const where = `nest at x ${x}`;
@@ -539,7 +542,7 @@ describe("2.3 Nests: withstand 19 hits, the 20th destroys the nest (2.5, 6.2)", 
     let destroyed = false;
     let through = false;
     for (let tick = 0; tick < 4 * FIRE_TICKS; tick++) {
-      state = step(state, fire(1, 0));
+      state = step(state, fire(state, 1, 0));
       if (state.nests.length === 0) destroyed = true;
       if (
         destroyed &&
@@ -561,7 +564,7 @@ describe("2.3 Nests: withstand 19 hits, the 20th destroys the nest (2.5, 6.2)", 
     );
     let state = arena(walled, centre, [at]);
     for (let tick = 0; tick < 5 * FIRE_TICKS; tick++) {
-      state = step(state, fire(1, 0));
+      state = step(state, fire(state, 1, 0));
     }
     expect(state.nests).toHaveLength(1);
     expect(state.nests[0].hits).toBe(0);
@@ -573,7 +576,10 @@ describe("2.3 Nests: withstand 19 hits, the 20th destroys the nest (2.5, 6.2)", 
     let state = arena(room, centre, [right, left]);
     // Three shots to the right, then two to the left.
     for (let tick = 0; tick < 5 * FIRE_TICKS; tick++) {
-      state = step(state, tick < 3 * FIRE_TICKS ? fire(1, 0) : fire(-1, 0));
+      state = step(
+        state,
+        tick < 3 * FIRE_TICKS ? fire(state, 1, 0) : fire(state, -1, 0),
+      );
     }
     expect(nestAt(state, right)?.hits).toBe(3);
     expect(nestAt(state, left)?.hits).toBe(2);
@@ -772,7 +778,7 @@ describe("2.3 Nests: a destroyed nest stops spawning; the Mazerats it spawned st
       let destroyedAt = -1;
       for (let tick = 0; tick < (HITS + 40) * FIRE_TICKS; tick++) {
         const before = state;
-        state = calm(state, fire(0, -1));
+        state = calm(state, fire(state, 0, -1));
         twin = calm(twin, NO_INPUT);
         if (before.nests.length === 1 && state.nests.length === 0) {
           destroyedAt = tick;
@@ -813,7 +819,7 @@ describe("2.3 Nests: a destroyed nest stops spawning; the Mazerats it spawned st
         ),
       };
       for (let tick = 0; tick < FIRE_TICKS; tick++) {
-        state = calm(state, tick === 0 ? fire(1, 0) : NO_INPUT);
+        state = calm(state, tick === 0 ? fire(state, 1, 0) : NO_INPUT);
       }
       expect(state.nests.map(({ x, y }) => ({ x, y }))).toEqual([other]);
       const before = state.mazerats.length;

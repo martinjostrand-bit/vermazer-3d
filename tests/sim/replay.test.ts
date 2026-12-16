@@ -7,19 +7,20 @@ import {
   type GameState,
   type InputState,
 } from "../../src/core/state";
+import { firedDirection } from "../aim";
 
 // Spec 4.3, 6.2 and 9.1 WP 18: the determinism check over recorded games.
 //
 // - A game is fully described by its seed, its options (the skill level, 2.6) and its input
 //   log (4.3). The recorded games are stored in `recorded-games.json` next to this file, each as
 //   `{ seed, skill, inputs }`, the input log as run-length pairs [ticks held, input]. They were
-//   generated once and are only read here. (They were made from the game's own PRNG seeded with
-//   seed * 7919 + 1: keys held for 5 to 40 ticks at a time, one spell in 8 with no keys, Space
-//   one time in 4.) WP 16b, when shots began to step as in the original (2.5), re-recorded
-//   the G3 game, whose shots no longer hit a nest, from seed 19 in the same way: for each
-//   spell, one `nextFloat` draw v each, in this order, the ticks 5 + floor(36v) (the last cut
-//   to end at 3,600), no keys when v < 1/8, and otherwise moveX and moveY ([-1, 0, 1] at
-//   floor(3v)), Space when v < 1/4, fireX and fireY.
+//   generated once and are only read here. WP 05 (3D-3: the new `InputState`) re-recorded all of
+//   them from the game's own PRNG seeded with seed * 7919 + 1: for each spell, one `nextFloat`
+//   draw v each, in this order, the ticks 5 + floor(36v) (the last cut to end at 3,600), no
+//   keys when v < 1/8, forward and strafe ([-1, 0, 1] at floor(3v)), the turn every tick
+//   ([-3, -1.5, 0, 0, 0, 0, 1.5, 3] at floor(8v), in degrees), fast (Space) when v < 1/4 and
+//   fire when v < 3/4; with no keys, the input is all zero and false. The seeds were picked so
+//   that each of the events below is reached by at least two of the games.
 // - Between them there is a game at a letter from A to C and, for each of the four letter
 //   features of 2.6, a game with that feature on. Each log is at most 3,600 ticks.
 // - Each game is replayed twice from `createGame(seed, skill)`, one `step(state, input)` per
@@ -31,10 +32,11 @@ import {
 //   the shots themselves (2.5): a diagonal shot of the Vermazer's whose first straight step
 //   (horizontal heading up, vertical heading down) is blocked stays where it is with that
 //   step's direction reversed; one whose second step is blocked moves to the first step's
-//   position with the other direction reversed.
+//   position with the other direction reversed. A shot fired on the tick does not count: until
+//   WP 11 (3D-12) it is the shot of 2.5 in the one of the 8 directions nearest the heading,
+//   just outside the footprint at the Vermazer's grid position (3D-3, 2.10).
 //
-// Determinism already holds, so these tests may pass before any code change
-// (9.2 step 1).
+// Determinism already holds, so the replays may pass before any code change (9.2 step 1).
 
 type Run = readonly [ticks: number, input: InputState];
 
@@ -89,19 +91,18 @@ function mod(n: number, size: number): number {
 
 // Spec 2.5: whether one of the Vermazer's shots bounced on the tick from `before` to `after`:
 // a shot in `after` that a diagonal shot in `before` became by a bounce on its first or its
-// second straight step. A shot fired on this tick, just outside the Vermazer's footprint in the
-// direction of the fire keys (2.10), does not count.
-function vermazerShotBounced(
-  before: GameState,
-  after: GameState,
-  input: InputState,
-): boolean {
+// second straight step. A shot fired on this tick does not count: until WP 11 (3D-12), one in
+// the direction nearest the heading, just outside the footprint at the grid position (2.10).
+function vermazerShotBounced(before: GameState, after: GameState): boolean {
   const { width, height } = after.maze;
+  const [fireX, fireY] = firedDirection(after.vermazer.heading);
+  const gridX = Math.round(after.vermazer.x);
+  const gridY = Math.round(after.vermazer.y);
   const fresh = (s: GameState["shots"][number]): boolean =>
-    s.dx === input.fireX &&
-    s.dy === input.fireY &&
-    s.x === mod(after.vermazer.x + (s.dx < 0 ? -2 : s.dx > 0 ? 4 : 1), width) &&
-    s.y === mod(after.vermazer.y + (s.dy < 0 ? -2 : s.dy > 0 ? 4 : 1), height);
+    s.dx === fireX &&
+    s.dy === fireY &&
+    s.x === mod(gridX + (s.dx < 0 ? -2 : s.dx > 0 ? 4 : 1), width) &&
+    s.y === mod(gridY + (s.dy < 0 ? -2 : s.dy > 0 ? 4 : 1), height);
   return after.shots.some(
     (a) =>
       !fresh(a) &&
@@ -150,18 +151,19 @@ describe("6.2 Determinism: the recorded games", () => {
         expect(Number.isInteger(ticks) && ticks > 0, label(recording)).toBe(
           true,
         );
+        // Spec 3D-3: the input fields of WP 05.
         expect(Object.keys(input).sort(), label(recording)).toEqual([
           "fast",
-          "fireX",
-          "fireY",
-          "moveX",
-          "moveY",
+          "fire",
+          "forward",
+          "strafe",
+          "turn",
         ]);
-        expect(axis).toContain(input.moveX);
-        expect(axis).toContain(input.moveY);
-        expect(axis).toContain(input.fireX);
-        expect(axis).toContain(input.fireY);
+        expect(axis).toContain(input.forward);
+        expect(axis).toContain(input.strafe);
+        expect(Number.isFinite(input.turn)).toBe(true);
         expect(typeof input.fast).toBe("boolean");
+        expect(typeof input.fire).toBe("boolean");
         total += ticks;
       }
       expect(total, label(recording)).toBeGreaterThan(0);
@@ -228,7 +230,7 @@ describe("6.2 Determinism: the recorded games", () => {
           if (state.ghosts.length > before.ghosts.length) {
             reached.ghostAppears = true;
           }
-          if (vermazerShotBounced(before, state, input)) {
+          if (vermazerShotBounced(before, state)) {
             reached.vermazerShotBounces = true;
           }
         }
@@ -241,120 +243,6 @@ describe("6.2 Determinism: the recorded games", () => {
         vermazerShotBounces: true,
         wonOrOver: true,
       });
-    },
-    SLOW,
-  );
-});
-
-// Spec 1.1 and 9.1 WP 19: the new names come with no change in behaviour. Each recorded game
-// ends as it did with the code before WP 19: the values below were taken from that code, by
-// replaying each log from `createGame(seed, skill)`, and are written here, not computed. The
-// tick count is `ticks`, the ticks stepped since the new game (2.7), which stops when the game
-// is over (6.2). These may pass before any code change (9.2 step 1).
-interface Ending {
-  readonly score: number;
-  readonly lives: number;
-  readonly ticks: number;
-  readonly won: boolean;
-  readonly over: boolean;
-}
-
-const ENDINGS: Readonly<Record<string, Ending>> = {
-  "A1 seed 11": { score: 0, lives: 5, ticks: 3600, won: false, over: false },
-  "D5 seed 12": { score: 0, lives: 5, ticks: 3600, won: false, over: false },
-  "G3 seed 19": { score: 0, lives: 0, ticks: 1430, won: false, over: true },
-  "M2 seed 14": { score: 0, lives: 0, ticks: 680, won: false, over: true },
-  "Z9 seed 16": { score: 0, lives: 0, ticks: 285, won: false, over: true },
-};
-
-// More of each game's last state, from the same code before WP 19: the enemies killed, the
-// hits taken by each nest still alive, the Mazerats and the ghosts on the map, and where the
-// Vermazer is.
-interface Rest {
-  readonly enemiesKilled: number;
-  readonly nestHits: readonly number[];
-  readonly mazerats: number;
-  readonly ghosts: number;
-  readonly vermazer: { readonly x: number; readonly y: number };
-}
-
-const RESTS: Readonly<Record<string, Rest>> = {
-  "A1 seed 11": {
-    enemiesKilled: 0,
-    nestHits: [0, 0, 0],
-    mazerats: 10,
-    ghosts: 0,
-    vermazer: { x: 4, y: 14 },
-  },
-  "D5 seed 12": {
-    enemiesKilled: 22,
-    nestHits: [0, 0, 0, 0, 0],
-    mazerats: 58,
-    ghosts: 2,
-    vermazer: { x: 3, y: 35 },
-  },
-  "G3 seed 19": {
-    enemiesKilled: 7,
-    nestHits: [3, 0, 0, 0],
-    mazerats: 30,
-    ghosts: 0,
-    vermazer: { x: 13, y: 14 },
-  },
-  "M2 seed 14": {
-    enemiesKilled: 0,
-    nestHits: [0, 0, 0],
-    mazerats: 15,
-    ghosts: 0,
-    vermazer: { x: 20, y: 10 },
-  },
-  "Z9 seed 16": {
-    enemiesKilled: 1,
-    nestHits: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-    mazerats: 19,
-    ghosts: 1,
-    vermazer: { x: 146, y: 146 },
-  },
-};
-
-// The state after the last tick of a recording's log.
-function lastState(recording: Recording): GameState {
-  let state = createGame(recording.seed, recording.skill);
-  for (const input of ticksOf(recording)) state = step(state, input);
-  return state;
-}
-
-describe("1.1 Naming: the recorded games end as they did before the new names", () => {
-  it("has an expected ending for each recorded game, and a recorded game for each ending", () => {
-    expect(RECORDINGS.map(label).sort()).toEqual(Object.keys(ENDINGS).sort());
-    expect(Object.keys(RESTS).sort()).toEqual(Object.keys(ENDINGS).sort());
-  });
-
-  it.each(EACH)(
-    "%s: the score, lives, tick count and whether it is won or over after its last tick",
-    (name, recording) => {
-      const state = lastState(recording);
-      expect({
-        score: state.score,
-        lives: state.lives,
-        ticks: state.ticks,
-        won: state.cleared,
-        over: state.gameOver,
-      }).toEqual(ENDINGS[name]);
-    },
-    SLOW,
-  );
-
-  it.each(EACH)(
-    "%s: the enemies killed, the nests, the Mazerats, the ghosts and the Vermazer after its last tick",
-    (name, recording) => {
-      const state = lastState(recording);
-      expect({
-        enemiesKilled: state.enemiesKilled,
-        nestHits: state.nests.map((n) => n.hits),
-        mazerats: state.mazerats.length,
-        ghosts: state.ghosts.length,
-        vermazer: { x: state.vermazer.x, y: state.vermazer.y },
-      }).toEqual(RESTS[name]);
     },
     SLOW,
   );

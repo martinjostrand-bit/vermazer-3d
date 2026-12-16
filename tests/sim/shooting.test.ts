@@ -16,15 +16,16 @@ import {
 } from "../../src/core/state";
 // Spec 2.7 (WP 13): these tests go on after a level is cleared; see play-on.ts.
 import { playOn as step } from "../play-on";
+import { headingOf } from "../aim";
 
 // Spec 2.1, 2.5, 2.10, 6.2 and 9.1 WP 08: whole games with shooting, run headless from a seed
 // and scripted input. `state.shots` holds the shots in flight, each a 2 x 2 footprint whose
-// position is its top-left cell. Every tick no cell of a shot or of the Vermazer's footprint is
-// a wall, and the maze is unchanged (walls are unharmed by default). `moveShots(maze, shots,
+// position is its top-left cell. Every tick no cell of a shot or of the Vermazer's exact
+// footprint (3D-3) is a wall, and the maze is unchanged (walls are unharmed by default). `moveShots(maze, shots,
 // targets)` moves shots on by one tick and reports, per shot that entered a target's
 // footprint, the target's index in `hits`; every flight follows the rules of 2.5 and 2.10.
 
-type Axis = InputState["moveX"];
+type Axis = -1 | 0 | 1;
 
 interface Box {
   readonly x: number;
@@ -104,32 +105,53 @@ function inside(maze: Grid, { x, y }: Point): boolean {
   );
 }
 
+// Random keys (3D-3): forward, strafe, Space, fire, and a turn of a multiple of 22.5 degrees.
 function randomInput(draw: (n: number) => number): InputState {
   return {
     ...NO_INPUT,
-    moveX: AXES[draw(3)],
-    moveY: AXES[draw(3)],
+    forward: AXES[draw(3)],
+    strafe: AXES[draw(3)],
     fast: draw(2) === 1,
-    fireX: AXES[draw(3)],
-    fireY: AXES[draw(3)],
+    fire: draw(9) > 0,
+    turn: (draw(17) - 8) * 22.5,
   };
 }
 
-// A fixed input log: random movement, Space and fire keys every 5 to 40 ticks.
+// A fixed input log: random keys every 5 to 40 ticks, the turn on the first tick only.
 function inputLog(seed: number, ticks: number): InputState[] {
   const draw = drawer(seed);
   const log: InputState[] = [];
   while (log.length < ticks) {
     const input = randomInput(draw);
-    for (let i = 5 + draw(36); i > 0 && log.length < ticks; i--) {
-      log.push(input);
+    for (let i = 0, n = 5 + draw(36); i < n && log.length < ticks; i++) {
+      log.push(i === 0 ? input : { ...input, turn: 0 });
     }
   }
   return log;
 }
 
+// Spec 3D-3: the Vermazer's grid position, (round(x), round(y)) wrapped into the maze.
+function gridAt(state: GameState): Point {
+  return wrap(state.maze, {
+    x: Math.round(state.vermazer.x),
+    y: Math.round(state.vermazer.y),
+  });
+}
+
+// Spec 3D-3: whether no cell the Vermazer's exact footprint, 4 x 4 cells from its real position,
+// shares area with is a wall.
+function vermazerFits(maze: Grid, { x, y }: Point): boolean {
+  for (let cy = Math.floor(y); cy < Math.ceil(y + VERMAZER); cy++) {
+    for (let cx = Math.floor(x); cx < Math.ceil(x + VERMAZER); cx++) {
+      if (cellAt(maze, { x: cx, y: cy }) === "wall") return false;
+    }
+  }
+  return true;
+}
+
 // A walk that explores the maze while firing: every 5 to 24 ticks it holds new keys. Three
-// times in four it moves in a straight direction in which the Vermazer's footprint has room.
+// times in four it turns to face a straight direction in which the footprint at its grid
+// position has room, and moves forward.
 function explore(
   seed: number,
   ticks: number,
@@ -142,17 +164,19 @@ function explore(
   while (tick < ticks) {
     let input = randomInput(draw);
     if (draw(4) > 0) {
-      const { x, y } = state.vermazer;
+      const { x, y } = gridAt(state);
       const open = STRAIGHT.filter(([dx, dy]) =>
         fits(state.maze, { x: x + dx, y: y + dy }, VERMAZER),
       );
       if (open.length > 0) {
-        const [moveX, moveY] = open[draw(open.length)];
-        input = { ...input, moveX, moveY };
+        const way = open[draw(open.length)];
+        const turn = headingOf(way) - state.vermazer.heading;
+        input = { ...input, forward: 1, strafe: 0, turn };
       }
     }
     for (let i = 5 + draw(20); i > 0 && tick < ticks; i--, tick++) {
       state = step(state, input);
+      input = { ...input, turn: 0 };
       onTick(state, tick);
     }
   }
@@ -264,7 +288,7 @@ describe("6.2 Invariants: no cell covered by a bullet or the Vermazer is ever a 
       let shotTicks = 0;
 
       const end = explore(seed, TICKS, (state, tick) => {
-        if (!fits(maze, state.vermazer, VERMAZER)) {
+        if (!vermazerFits(maze, state.vermazer)) {
           problems.push(`tick ${tick}: Vermazer on a wall`);
         }
         if (state.shots.length > 0) shotTicks++;
@@ -407,14 +431,15 @@ describe("6.2 Determinism with shooting", () => {
 
   it("firing differently gives different shots on the same walk", () => {
     const walk = inputLog(300, TICKS);
-    const shotsOf = (fireX: Axis, fireY: Axis): string[] => {
+    const shotsOf = (fire: (tick: number) => boolean): string[] => {
       let state = createGame(3);
-      return walk.map((input) => {
-        state = step(state, { ...input, fireX, fireY });
+      return walk.map((input, tick) => {
+        state = step(state, { ...input, fire: fire(tick) });
         return JSON.stringify(state.shots);
       });
     };
-    expect(shotsOf(1, 0)).not.toEqual(shotsOf(0, 1));
-    expect(shotsOf(1, 0)).not.toEqual(shotsOf(0, 0));
+    const always = shotsOf(() => true);
+    expect(always).not.toEqual(shotsOf((tick) => tick % 120 < 60));
+    expect(always).not.toEqual(shotsOf(() => false));
   });
 });

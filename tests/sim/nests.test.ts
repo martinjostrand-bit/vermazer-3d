@@ -8,6 +8,7 @@ import {
   type GameState,
   type InputState,
 } from "../../src/core/state";
+import { headingOf } from "../aim";
 
 // Spec 2.3, 2.5, 2.6, 2.10, 4.3, 6.2 and 9.1 WP 09: whole games with nests, run headless from
 // a seed, a skill level and scripted input. `createGame(seed, skill)` starts a game at a skill
@@ -28,7 +29,7 @@ import {
 // first move (2.4: a shot first moves on the tick after it appears); the hunt removes the
 // Mazerats too, so that none gets in the way of the Vermazer's shots.
 
-type Axis = InputState["moveX"];
+type Axis = -1 | 0 | 1;
 type Nest = GameState["nests"][number];
 
 interface Box {
@@ -123,30 +124,22 @@ function digitOf(skill: string): number {
   return Number(skill[1]);
 }
 
-function input(
-  moveX: Axis,
-  moveY: Axis,
-  fireX: Axis,
-  fireY: Axis,
-  fast = false,
-): InputState {
-  return { ...NO_INPUT, moveX, moveY, fireX, fireY, fast };
-}
-
-// A fixed input log: random movement, Space and fire keys every 5 to 40 ticks.
+// A fixed input log: random movement, turns, Space and fire every 5 to 40 ticks (3D-3).
 function inputLog(seed: number, ticks: number): InputState[] {
   const draw = drawer(seed);
   const log: InputState[] = [];
   while (log.length < ticks) {
-    const keys = input(
-      AXES[draw(3)],
-      AXES[draw(3)],
-      AXES[draw(3)],
-      AXES[draw(3)],
-      draw(4) === 0,
-    );
+    const keys: InputState = {
+      ...NO_INPUT,
+      forward: AXES[draw(3)],
+      strafe: AXES[draw(3)],
+      fire: draw(9) > 0,
+      fast: draw(4) === 0,
+    };
+    // Spec 3D-3: a turn of a multiple of 22.5 degrees, on the last tick of the spell.
+    const turn = (draw(17) - 8) * 22.5;
     for (let i = 5 + draw(36); i > 0 && log.length < ticks; i--) {
-      log.push(keys);
+      log.push(i === 1 ? { ...keys, turn } : keys);
     }
   }
   return log;
@@ -431,18 +424,33 @@ function hunt(seed: number, skill: string): Hunt {
     }
     const aim = { x: state.nests[target].x, y: state.nests[target].y };
 
-    // Walk there.
+    // Walk there, fast, facing the way it goes (3D-3): half a cell a tick, so that it is on
+    // a whole cell every other tick, where it picks the next cell.
     const toSpot = distances(maze, ok, spot.at);
     const limit =
-      tick + 3 * fromVermazer[spot.at.y * maze.width + spot.at.x] + 30;
+      tick + 2 * fromVermazer[spot.at.y * maze.width + spot.at.x] + 30;
+    let keys = NO_INPUT;
     while (!same(state.vermazer, spot.at) && tick < limit) {
-      const { x, y } = state.vermazer;
-      const d = toSpot[y * maze.width + x];
-      const [mx, my]: [Axis, Axis] = STRAIGHT.find(([dx, dy]) => {
-        const p = wrap(maze, { x: x + dx, y: y + dy });
-        return toSpot[p.y * maze.width + p.x] === d - 1;
-      }) ?? [0, 0];
-      advance(input(mx, my, 0, 0));
+      const { x, y, heading } = state.vermazer;
+      if (Number.isInteger(x) && Number.isInteger(y)) {
+        const d = toSpot[y * maze.width + x];
+        const way = STRAIGHT.find(([dx, dy]) => {
+          const p = wrap(maze, { x: x + dx, y: y + dy });
+          return toSpot[p.y * maze.width + p.x] === d - 1;
+        });
+        keys =
+          way === undefined
+            ? NO_INPUT
+            : {
+                ...NO_INPUT,
+                turn: headingOf(way) - heading,
+                forward: 1,
+                fast: true,
+              };
+      } else {
+        keys = { ...keys, turn: 0 };
+      }
+      advance(keys);
     }
     if (!same(state.vermazer, spot.at)) {
       checks.problems.push(
@@ -457,7 +465,12 @@ function hunt(seed: number, skill: string): Hunt {
     const stop = tick + (HITS + 10) * FIRE_TICKS;
     while (tick < stop) {
       const before = state;
-      advance(input(0, 0, spot.dx, spot.dy));
+      // Spec 3D-3 and 3D-12: turned to face (dx, dy), it fires the shot of 2.5 that way.
+      advance({
+        ...NO_INPUT,
+        turn: headingOf([spot.dx, spot.dy]) - state.vermazer.heading,
+        fire: true,
+      });
       fired += newShots(maze, before.shots, state.shots);
       const now = state.nests.find((h) => same(h, aim));
       if (now === undefined) {

@@ -8,6 +8,7 @@ import {
 } from "../../src/core/state";
 // Spec 2.7: these tests go on after a level is cleared; see play-on.ts.
 import { playOn as step } from "../play-on";
+import { aim, headingOf } from "../aim";
 
 // Spec 3D-11 (Modules), 3D-12.1 WP 04 and 3D-14: the view-only data that only the 2D view used
 // leaves `core/`: the direction of the last shot the Vermazer fired (where the 2D Vermazer's
@@ -22,7 +23,7 @@ import { playOn as step } from "../play-on";
 // With nothing left of the last firing direction, two games that differ only in which way the
 // Vermazer's last shot went are the same game once that shot is gone.
 
-type Axis = InputState["fireX"];
+type Axis = -1 | 0 | 1;
 type Dir = readonly [dx: Axis, dy: Axis];
 
 const EIGHT: [name: string, d: Dir][] = [
@@ -45,8 +46,10 @@ const MAZERATS_THAT_FIRED = "fired";
 // The view-only data the 3D view uses, which stays (3D-11, Modules).
 const KEPT = ["nextId", "bursts", "shotsFired", "motion"] as const;
 
-function fire([fireX, fireY]: Dir): InputState {
-  return { ...NO_INPUT, fireX, fireY };
+// Spec 3D-12 (until WP 11): turns the Vermazer in `state` to face d and fires, so that the
+// shot of 2.5 goes d.
+function fire(state: GameState, d: Dir): InputState {
+  return aim(state, d);
 }
 
 function steps(state: GameState, input: InputState, ticks: number) {
@@ -95,7 +98,7 @@ describe("3D-11 Modules: the game state no longer keeps the 2D-only view data", 
     let state = boxed();
     for (const [name, d] of EIGHT) {
       const before = state.shotsFired;
-      state = step(state, fire(d));
+      state = step(state, fire(state, d));
       // Guard: a shot was fired, and it is still numbered (3D-11: the shot count stays).
       expect(state.shotsFired, `firing ${name}`).toBe(before + 1);
       expect(
@@ -112,13 +115,20 @@ describe("3D-11 Modules: the game state no longer keeps the 2D-only view data", 
 
   it("once its shot is gone, the game is the same whichever way the Vermazer fired it", () => {
     const after = EIGHT.map(([name, d]) => {
-      const fired = step(boxed(), fire(d));
+      const start = boxed();
+      const fired = step(start, fire(start, d));
       // Guard: a shot was fired...
       expect(fired.shots, `firing ${name}`).toHaveLength(1);
       const gone = steps(fired, NO_INPUT, 200);
       // ...and it hit a wall and is gone.
       expect(gone.shots, `firing ${name}`).toEqual([]);
-      return [name, gone] as const;
+      // The Vermazer turned to fire (3D-3), and its heading is its own, not view-only data:
+      // the rest of the game is compared.
+      expect(gone.vermazer.heading, `firing ${name}`).toBe(headingOf(d));
+      return [
+        name,
+        { ...gone, vermazer: { ...gone.vermazer, heading: 0 } },
+      ] as const;
     });
     const [, first] = after[0];
     for (const [name, state] of after.slice(1)) {

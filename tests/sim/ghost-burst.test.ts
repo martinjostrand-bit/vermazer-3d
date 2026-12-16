@@ -5,11 +5,11 @@ import type { Point } from "../../src/core/grid";
 import { createRng, nextFloat } from "../../src/core/rng";
 import {
   createGame,
-  NO_INPUT,
   step,
   type GameState,
   type InputState,
 } from "../../src/core/state";
+import { aim, type Axis, type Dir } from "../aim";
 // Namespace imports, so that a missing export fails these tests one by one.
 
 // Spec 3D-6 (Effects: Ghost burst), 3D-11 (Modules), 4.3, 6.2 and Vermaze 82's 9.1 WP 29: the
@@ -30,11 +30,9 @@ import {
 // - With the view running, bursts drawn by `drawGame` (with its seventh argument, the bursts
 //   `ghostBursts` finds) change nothing in the game.
 
-type Axis = InputState["moveX"];
-
 const MINUTE = 60 * 60;
-const SLOW = 120_000;
 const AXES: readonly Axis[] = [-1, 0, 1];
+const SLOW = 120_000;
 // Positions no ghost burst at, put in place of the ones the game keeps.
 const JUNK: readonly Point[] = [
   { x: 3, y: 5 },
@@ -51,23 +49,19 @@ function drawer(seed: number): (n: number) => number {
   };
 }
 
-// Standing still and firing: every 30 ticks a new fire direction, (fireX, fireY) drawn from
-// [-1, 0, 1] each, down when both are 0.
-function standAndFire(seed: number, ticks: number): InputState[] {
+// Standing still and firing: every 30 ticks a new fire direction, (dx, dy) drawn from [-1, 0, 1]
+// each, down when both are 0. Each tick the Vermazer turns to face it and fires (3D-3, 3D-12).
+function standAndFire(seed: number, ticks: number): Dir[] {
   const draw = drawer(seed);
-  const log: InputState[] = [];
-  let keys = NO_INPUT;
+  const log: Dir[] = [];
+  let dir: Dir = [0, 1];
   for (let t = 0; t < ticks; t++) {
     if (t % 30 === 0) {
-      const fireX = AXES[draw(3)];
-      const fireY = AXES[draw(3)];
-      keys = {
-        ...NO_INPUT,
-        fireX,
-        fireY: fireX === 0 && fireY === 0 ? 1 : fireY,
-      };
+      const dx = AXES[draw(3)];
+      const dy = AXES[draw(3)];
+      dir = [dx, dx === 0 && dy === 0 ? 1 : dy];
     }
-    log.push(keys);
+    log.push(dir);
   }
   return log;
 }
@@ -130,9 +124,9 @@ function checkedStep(
 function play(seed: number, skill: string, ticks: number): Watch {
   const watch: Watch = { problems: [], bursts: 0 };
   let state: GameState = { ...createGame(seed, skill), lives: 1000 };
-  for (const [i, keys] of standAndFire(seed + 1, ticks).entries()) {
+  for (const [i, dir] of standAndFire(seed + 1, ticks).entries()) {
     if (state.cleared || state.gameOver) break;
-    state = checkedStep(watch, state, keys, i + 1);
+    state = checkedStep(watch, state, aim(state, dir), i + 1);
   }
   return watch;
 }
@@ -140,7 +134,7 @@ function play(seed: number, skill: string, ticks: number): Watch {
 describe("3D-6 Rendering and world: Ghost burst / 6.2: the burst positions in the game state never change what the rules read", () => {
   it.each([
     [1, "Z9"],
-    [7, "Z9"],
+    [30, "Z9"],
   ] as const)(
     "seed %d at %s, two minutes standing and firing all round: every tick is the same with other burst positions kept, and a ghost bursts",
     (seed, skill) => {
@@ -158,9 +152,9 @@ describe("3D-6 Rendering and world: Ghost burst / 6.2: the burst positions in th
       const watch: Watch = { problems: [], bursts: 0 };
       let state: GameState = { ...createGame(5, "A9"), lives: 1000 };
       expect(state.bursts).toEqual([]);
-      for (const [i, keys] of standAndFire(6, MINUTE).entries()) {
+      for (const [i, dir] of standAndFire(6, MINUTE).entries()) {
         if (state.cleared || state.gameOver) break;
-        state = checkedStep(watch, state, keys, i + 1);
+        state = checkedStep(watch, state, aim(state, dir), i + 1);
         expect(state.bursts).toEqual([]);
       }
       expect(watch.problems).toEqual([]);

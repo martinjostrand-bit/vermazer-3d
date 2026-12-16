@@ -17,7 +17,9 @@ import {
 // - Every tick of a game: the lives are a whole number, never below 0, and go down by one
 //   exactly when the Vermazer dies; while the Vermazer is in play, no cell of its footprint is a
 //   wall, no Mazerat shares a cell with it (that would have killed it, 2.10), and no Mazerat's shot
-//   that was already in flight is on it. Out of play it neither moves nor fires; after a short
+//   that was already in flight is on it. Spec 3D-3 and 3D-12: the footprint checked against the
+//   walls is the exact one; until WP 06, the one checked against Mazerats and their shots is at
+//   the grid position. Out of play it neither moves nor fires; after a short
 //   delay it comes back as soon as a block is safe, at the start position of a safe block: no
 //   nest cell in it and no Mazerat or Mazerat shot in it or the 8 blocks around it (2.2, v0.12).
 // - The same seed and input log give the same game, deaths included (6.2).
@@ -26,7 +28,7 @@ import {
 // picked so that a death comes early; up to the first death, the game is the same as before
 // WP 11.
 
-type Axis = InputState["moveX"];
+type Axis = -1 | 0 | 1;
 
 interface Box {
   readonly x: number;
@@ -49,20 +51,6 @@ const SLOW = 120_000;
 
 function mod(n: number, size: number): number {
   return ((n % size) + size) % size;
-}
-
-function cells(box: Box): Point[] {
-  const result: Point[] = [];
-  for (let dy = 0; dy < box.height; dy++) {
-    for (let dx = 0; dx < box.width; dx++) {
-      result.push({ x: box.x + dx, y: box.y + dy });
-    }
-  }
-  return result;
-}
-
-function clear(maze: Grid, box: Box): boolean {
-  return cells(box).every((c) => cellAt(maze, c) === "open");
 }
 
 // Whether two boxes share a cell, with wrap-around.
@@ -89,6 +77,25 @@ function vermazerBox(p: Point): Box {
   return { x: p.x, y: p.y, width: VERMAZER, height: VERMAZER };
 }
 
+// Spec 3D-3: the Vermazer's grid position, (round(x), round(y)) wrapped into the maze. Until
+// WP 06, whether a Mazerat or a Mazerat's shot touches it uses the footprint there (3D-12).
+function gridAt(maze: Grid, p: Point): Point {
+  return {
+    x: mod(Math.round(p.x), maze.width),
+    y: mod(Math.round(p.y), maze.height),
+  };
+}
+
+// Spec 3D-3: whether the exact footprint at p, from a real position, overlaps no wall cell.
+function exactClear(maze: Grid, p: Point): boolean {
+  for (let y = Math.floor(p.y); y < Math.ceil(p.y + VERMAZER); y++) {
+    for (let x = Math.floor(p.x); x < Math.ceil(p.x + VERMAZER); x++) {
+      if (cellAt(maze, { x, y }) === "wall") return false;
+    }
+  }
+  return true;
+}
+
 function mazeratBox(p: Point): Box {
   return { x: p.x, y: p.y, width: MAZERAT_W, height: MAZERAT_H };
 }
@@ -110,21 +117,22 @@ function drawer(seed: number): (n: number) => number {
   };
 }
 
-// A fixed input log: random movement, Space and fire keys every 5 to 40 ticks.
+// A fixed input log: random movement, turns, Space and fire every 5 to 40 ticks (3D-3).
 function inputLog(seed: number, ticks: number): InputState[] {
   const draw = drawer(seed);
   const log: InputState[] = [];
   while (log.length < ticks) {
     const keys: InputState = {
       ...NO_INPUT,
-      moveX: AXES[draw(3)],
-      moveY: AXES[draw(3)],
-      fireX: AXES[draw(3)],
-      fireY: AXES[draw(3)],
+      forward: AXES[draw(3)],
+      strafe: AXES[draw(3)],
+      fire: draw(9) > 0,
       fast: draw(4) === 0,
     };
+    // Spec 3D-3: a turn of a multiple of 22.5 degrees, on the last tick of the spell.
+    const turn = (draw(17) - 8) * 22.5;
     for (let i = 5 + draw(36); i > 0 && log.length < ticks; i--) {
-      log.push(keys);
+      log.push(i === 1 ? { ...keys, turn } : keys);
     }
   }
   return log;
@@ -269,9 +277,9 @@ function watch(start: Point): Watch {
       }
       if (after.respawn !== 0) return;
       // In play, or back in play this tick.
-      const p = vermazerBox(after.vermazer);
+      const p = vermazerBox(gridAt(maze, after.vermazer));
       const at = `Vermazer at ${after.vermazer.x},${after.vermazer.y}`;
-      if (!clear(maze, p)) report(`${at} on a wall`);
+      if (!exactClear(maze, after.vermazer)) report(`${at} on a wall`);
       for (const s of after.mazerats) {
         if (overlaps(maze, mazeratBox(s), p)) {
           report(`${at} touched by the Mazerat at ${s.x},${s.y} and in play`);
@@ -284,7 +292,7 @@ function watch(start: Point): Watch {
       const fresh = new Set(
         appeared(maze, before.mazeratShots, after.mazeratShots),
       );
-      const struck = back ? p : vermazerBox(before.vermazer);
+      const struck = back ? p : vermazerBox(gridAt(maze, before.vermazer));
       for (const s of after.mazeratShots) {
         if (!fresh.has(s) && overlaps(maze, shotBox(s), struck)) {
           report(`${at} hit by the shot at ${s.x},${s.y} and in play`);
