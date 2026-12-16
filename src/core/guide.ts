@@ -1,6 +1,7 @@
 import { wrap, type Grid, type Point } from "./grid";
 import { BLOCK_H, BLOCK_W, WALL_X, WALL_Y } from "./maze";
 import type { GameState } from "./state";
+import { gridPosition } from "./vermazer";
 
 // Spec 2.10: a side of a room.
 export type Side = "left" | "right" | "top" | "bottom";
@@ -78,7 +79,9 @@ export function mazeGuide(
     return undefined;
   }
   const key = (p: Point): number => p.y * maze.width + p.x;
-  const from = roomOf(maze, { x: vermazer.x + 2, y: vermazer.y + 2 });
+  // Spec 3D-3: from the Vermazer's grid position.
+  const at = gridPosition(maze, vermazer);
+  const from = roomOf(maze, { x: at.x + 2, y: at.y + 2 });
   const rooms = nests.map((n) => roomOf(maze, { x: n.x + 2, y: n.y + 2 }));
   const nestRooms = new Set(rooms.map(key));
   // A breadth-first search over the joined rooms, keeping how each room was reached. The rooms
