@@ -13,7 +13,15 @@ export default defineConfig({
   use: { baseURL },
   projects: [
     { name: "chromium", use: { ...devices["Desktop Chrome"] } },
-    { name: "firefox", use: { ...devices["Desktop Firefox"] } },
+    {
+      name: "firefox",
+      use: {
+        ...devices["Desktop Firefox"],
+        // Headless Firefox on a Linux runner with no GPU blocklists WebGL, which the page
+        // needs (3D-6); this lets it run on software rendering.
+        launchOptions: { firefoxUserPrefs: { "webgl.force-enabled": true } },
+      },
+    },
     { name: "webkit", use: { ...devices["Desktop Safari"] } },
   ],
   webServer: process.env["BASE_URL"]
