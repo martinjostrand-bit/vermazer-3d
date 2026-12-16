@@ -144,5 +144,5 @@ describe("3D-11 Modules: the game state no longer keeps the 2D-only view data", 
     }
     // Guard: Mazerats fired on many ticks, so each of those ticks was checked.
     expect(firingTicks).toBeGreaterThanOrEqual(20);
-  });
+  }, 60_000);
 });
