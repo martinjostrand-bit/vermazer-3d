@@ -50,9 +50,10 @@ import { playOn as step } from "../play-on";
 //
 // Spec 3D-3 and 3D-12 (WP 05): the Vermazer moves by forward, strafe and turn, 1/3 cell per
 // tick, and until WP 11 fires the shot of 2.5 nearest its heading. In the tests' arenas it faces
-// right (heading 0), so forward moves it right and fire shoots right. Until WP 06, whether a
-// Mazerat or a shot overlaps the Vermazer is judged by its footprint at its grid position,
-// (round(x), round(y)).
+// right (heading 0), so forward moves it right and fire shoots right. Whether a Mazerat or a
+// shot overlaps the Vermazer is judged by its exact footprint, [x, x + 4) x [y, y + 4): they
+// overlap when they share an area greater than zero (3D-3, WP 06); the exact footprint is
+// tested in tests/unit/footprint.test.ts.
 
 type Axis = -1 | 0 | 1;
 type Dir = readonly [dx: Axis, dy: Axis];
@@ -632,22 +633,22 @@ describe("2.2 Vermazer / 2.10 Sizes: instant death on touching a Mazerat", () =>
 
   it("is killed when it moves onto a Mazerat that stands still", () => {
     // The Mazerat steps down on the first tick and then waits 10 ticks (2.4). The Vermazer, moving
-    // right 1/3 cell per tick (3D-3), is at P.x + 10/3 after tick 10, its grid position still
-    // P.x + 3, next to the Mazerat; after tick 11 it is at P.x + 11/3, its grid position P.x + 4,
-    // on the Mazerat (3D-12: until WP 06, by its footprint at its grid position).
+    // right 1/3 cell per tick from P.x + 0.2 (3D-3), is at about P.x + 2.87 after tick 8, its
+    // footprint clear of the Mazerat; after tick 9 it is at about P.x + 3.2, its footprint 0.2 of
+    // a cell into the Mazerat (3D-3, WP 06: by its exact footprint).
     let state = arena({
       maze: field,
-      vermazer: P,
+      vermazer: { x: P.x + 0.2, y: P.y },
       mazerats: [mazerat({ x: P.x + VERMAZER + 3, y: P.y + 1 }, DOWN)],
       rng: rngIn(KEEPS),
     });
     const lives = state.lives;
-    for (let tick = 1; tick <= 10; tick++) {
+    for (let tick = 1; tick <= 8; tick++) {
       state = step(state, FORWARD);
       expect(state.lives, `tick ${tick}`).toBe(lives);
       expect(state.respawn, `tick ${tick}`).toBe(0);
     }
-    expect(state.vermazer.x).toBeCloseTo(P.x + 10 / 3, 9);
+    expect(state.vermazer.x).toBeCloseTo(P.x + 0.2 + 8 / 3, 9);
     expect(state.vermazer.y).toBe(P.y);
     expect(where(state.mazerats[0])).toEqual({
       x: P.x + VERMAZER + 3,
@@ -659,10 +660,9 @@ describe("2.2 Vermazer / 2.10 Sizes: instant death on touching a Mazerat", () =>
   });
 
   it("is killed by a Mazerat it moves onto, even when the Mazerat steps off it in the same tick", () => {
-    // Right next to the Vermazer's grid position P, the Mazerat keeps going right. The Vermazer,
-    // at P.x + 0.4, moves right to P.x + 0.4 + 1/3, its grid position P.x + 1, onto the Mazerat
-    // (3D-12: until WP 06, by its footprint at its grid position); then the Mazerat steps on,
-    // off it: touching is checked after the Vermazer moves too.
+    // Right next to P, the Mazerat keeps going right. The Vermazer, at P.x + 0.4, moves right
+    // to P.x + 0.4 + 1/3, its exact footprint 0.73 of a cell onto the Mazerat (3D-3); then the
+    // Mazerat steps on, off it: touching is checked after the Vermazer moves too.
     const state = arena({
       maze: field,
       vermazer: { x: P.x + 0.4, y: P.y },

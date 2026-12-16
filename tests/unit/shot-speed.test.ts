@@ -438,14 +438,14 @@ describe("2.5 Bullets: 36 cells/s, 3 steps every 5 ticks", () => {
 describe("2.5 Bullets / 4.3: an entity that steps onto a shot between its steps is hit on the next tick", () => {
   // A Mazerat's shot going up in column 120, from row 100. It steps up on ticks 1, 3, 5, ...:
   // after tick 1 it covers rows 99 and 100, after tick 3 rows 98 and 99. The Vermazer, at
-  // column - 4 + 0.4 (its grid position just left of the shot's column), moves right 1/3 cell
-  // onto it between two of its steps: its grid position is then column - 3 (3D-3; 3D-12: until
-  // WP 06 overlap is judged by its footprint at its grid position).
+  // column - 4 - 0.2 (its exact footprint ending 0.2 of a cell left of the shot's column),
+  // moves right 1/3 cell between two of the shot's steps, which puts its exact footprint 0.13
+  // of a cell onto the shot (3D-3, WP 06: overlap is judged by the exact footprint).
   const column = 120;
   const upShot = shot({ x: column, y: 100 }, UP);
 
   it("the Vermazer moves onto it on tick 2 and is hit on tick 3, a tick the shot would step", () => {
-    const vermazer = { x: column - VERMAZER + 0.4, y: 97 };
+    const vermazer = { x: column - VERMAZER - 0.2, y: 97 };
     const states = run(arena({ vermazer, mazeratShots: [upShot] }), [
       NO_INPUT,
       FORWARD,
@@ -457,7 +457,7 @@ describe("2.5 Bullets / 4.3: an entity that steps onto a shot between its steps 
       flying({ x: column, y: 99 }, UP),
     ]);
     expect(states[2].vermazer.x).toBeCloseTo(
-      column - VERMAZER + 0.4 + 1 / 3,
+      column - VERMAZER - 0.2 + 1 / 3,
       9,
     );
     expect(states[2].vermazer.y).toBe(97);
@@ -470,7 +470,7 @@ describe("2.5 Bullets / 4.3: an entity that steps onto a shot between its steps 
   });
 
   it("the Vermazer moves onto it on tick 3 and is hit on tick 4, a tick the shot does not step", () => {
-    const vermazer = { x: column - VERMAZER + 0.4, y: 96 };
+    const vermazer = { x: column - VERMAZER - 0.2, y: 96 };
     const states = run(arena({ vermazer, mazeratShots: [upShot] }), [
       NO_INPUT,
       NO_INPUT,
@@ -482,7 +482,7 @@ describe("2.5 Bullets / 4.3: an entity that steps onto a shot between its steps 
       flying({ x: column, y: 98 }, UP),
     ]);
     expect(states[3].vermazer.x).toBeCloseTo(
-      column - VERMAZER + 0.4 + 1 / 3,
+      column - VERMAZER - 0.2 + 1 / 3,
       9,
     );
     expect(states[3].vermazer.y).toBe(96);

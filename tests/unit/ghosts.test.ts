@@ -43,8 +43,8 @@ import { playOn as step } from "../play-on";
 // Spec 3D-3 and 3D-12 (WP 05): the Vermazer moves 1/3 cell per tick by forward, strafe and turn,
 // and until WP 11 fires the shot of 2.5 nearest its heading. In the tests' arenas it faces right
 // (heading 0). The ghosts measure their distances and the direction to it from its grid
-// position (round(x), round(y)), and until WP 06 overlapping it is judged by its footprint
-// there.
+// position (round(x), round(y)); overlapping it is judged by its exact footprint (3D-3, WP 06),
+// which tests/unit/footprint.test.ts tests.
 
 type Axis = -1 | 0 | 1;
 type Dir = readonly [dx: Axis, dy: Axis];
@@ -1625,8 +1625,8 @@ describe("2.4 Ghosts / 2.2 Vermazer: touching a ghost does not kill, and ghosts 
   const PL = { x: 100, y: 100 };
 
   it("the Vermazer moves onto a ghost and lives", () => {
-    // From PL.x + 0.4 (its grid position PL) it moves right 1/3 cell, to its grid position
-    // PL.x + 1, onto the ghost (3D-3; 3D-12: until WP 06, by its footprint there).
+    // From PL.x + 0.4 it moves right 1/3 cell, to PL.x + 0.4 + 1/3, its exact footprint onto
+    // the ghost (3D-3); so is its footprint at its grid position PL.x + 1.
     let state = arena({
       vermazer: { x: PL.x + 0.4, y: PL.y },
       nests: [{ x: 250, y: 250 }],

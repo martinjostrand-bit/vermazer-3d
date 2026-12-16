@@ -8,6 +8,7 @@ import {
   type GameState,
   type InputState,
 } from "../../src/core/state";
+import { roomOfCell, sidesOf, type Side } from "../guide-maze";
 
 // Spec 2.2, 2.4, 2.10, 4.3, 6.2, 9 (M3) and 9.1 WP 11: whole games run headless, in which
 // Mazerats kill the Vermazer. `state.lives` is the number of lives left; `state.respawn` is 0
@@ -17,11 +18,12 @@ import {
 // - Every tick of a game: the lives are a whole number, never below 0, and go down by one
 //   exactly when the Vermazer dies; while the Vermazer is in play, no cell of its footprint is a
 //   wall, no Mazerat shares a cell with it (that would have killed it, 2.10), and no Mazerat's shot
-//   that was already in flight is on it. Spec 3D-3 and 3D-12: the footprint checked against the
-//   walls is the exact one; until WP 06, the one checked against Mazerats and their shots is at
-//   the grid position. Out of play it neither moves nor fires; after a short
+//   that was already in flight is on it. Spec 3D-3 (WP 06): the footprint checked against the
+//   walls, the Mazerats and their shots is the exact one. Out of play it neither moves nor
+//   fires; after a short
 //   delay it comes back as soon as a block is safe, at the start position of a safe block: no
-//   nest cell in it and no Mazerat or Mazerat shot in it or the 8 blocks around it (2.2, v0.12).
+//   nest cell in it and no Mazerat or Mazerat shot in it or the 8 blocks around it (2.2, v0.12),
+//   facing the first open side of that block's room (3D-3).
 // - The same seed and input log give the same game, deaths included (6.2).
 //
 // Ghosts come with WP 15, so the games use letters without ghosts (A to C). The seeds were
@@ -47,13 +49,21 @@ const BLOCK_H = 12;
 const MINUTE = 60 * 60; // ticks in a minute at 60 ticks/s (4.3)
 const SHORT = 10 * 60; // ten seconds of ticks: the longest a "short delay" (2.2) may be
 const AXES: Axis[] = [-1, 0, 1];
+// Spec 3D-3: the heading of each side of a room, in the order a start or respawn tries them.
+const FIRST_SIDES: readonly (readonly [Side, number])[] = [
+  ["right", 0],
+  ["bottom", 90],
+  ["left", 180],
+  ["top", 270],
+];
 const SLOW = 120_000;
 
 function mod(n: number, size: number): number {
   return ((n % size) + size) % size;
 }
 
-// Whether two boxes share a cell, with wrap-around.
+// Whether two boxes share an area greater than zero, with wrap-around (3D-3): for boxes on
+// whole cells, whether they share a cell.
 function overlaps(maze: Grid, a: Box, b: Box): boolean {
   return (
     spans(a.x, a.width, b.x, b.width, maze.width) &&
@@ -75,15 +85,6 @@ function spans(
 
 function vermazerBox(p: Point): Box {
   return { x: p.x, y: p.y, width: VERMAZER, height: VERMAZER };
-}
-
-// Spec 3D-3: the Vermazer's grid position, (round(x), round(y)) wrapped into the maze. Until
-// WP 06, whether a Mazerat or a Mazerat's shot touches it uses the footprint there (3D-12).
-function gridAt(maze: Grid, p: Point): Point {
-  return {
-    x: mod(Math.round(p.x), maze.width),
-    y: mod(Math.round(p.y), maze.height),
-  };
 }
 
 // Spec 3D-3: whether the exact footprint at p, from a real position, overlaps no wall cell.
@@ -274,10 +275,17 @@ function watch(start: Point): Watch {
         } else if (!safeBlock(before, p) && !safeBlock(after, p)) {
           report(`${at}, in a block that is not safe`);
         }
+        // Spec 3D-3: facing the first open side of its room, east, south, west, north.
+        const open = sidesOf(maze, roomOfCell(p));
+        const first = FIRST_SIDES.find(([side]) => open.includes(side));
+        if (after.vermazer.heading !== first?.[1]) {
+          report(`${at} facing ${after.vermazer.heading}, want ${first?.[1]}`);
+        }
       }
       if (after.respawn !== 0) return;
       // In play, or back in play this tick.
-      const p = vermazerBox(gridAt(maze, after.vermazer));
+      // Spec 3D-3 (WP 06): its exact footprint.
+      const p = vermazerBox(after.vermazer);
       const at = `Vermazer at ${after.vermazer.x},${after.vermazer.y}`;
       if (!exactClear(maze, after.vermazer)) report(`${at} on a wall`);
       for (const s of after.mazerats) {
@@ -292,7 +300,7 @@ function watch(start: Point): Watch {
       const fresh = new Set(
         appeared(maze, before.mazeratShots, after.mazeratShots),
       );
-      const struck = back ? p : vermazerBox(gridAt(maze, before.vermazer));
+      const struck = back ? p : vermazerBox(before.vermazer);
       for (const s of after.mazeratShots) {
         if (!fresh.has(s) && overlaps(maze, shotBox(s), struck)) {
           report(`${at} hit by the shot at ${s.x},${s.y} and in play`);

@@ -147,7 +147,8 @@ function clear(maze: Grid, box: Box): boolean {
   return cells(box).every((c) => cellAt(maze, c) === "open");
 }
 
-// Whether two boxes share a cell, with wrap-around.
+// Whether two boxes share an area greater than zero, with wrap-around (3D-3): for boxes on
+// whole cells, whether they share a cell.
 function overlaps(maze: Grid, a: Box, b: Box): boolean {
   return (
     spans(a.x, a.width, b.x, b.width, maze.width) &&
@@ -178,8 +179,10 @@ function vermazerBox(p: Point): Box {
   return { x: p.x, y: p.y, width: VERMAZER, height: VERMAZER };
 }
 
-// Spec 3D-3: the Vermazer's grid position, (round(x), round(y)) wrapped into the maze, which
-// the ghosts' rules use for it (3D-12, until WP 06).
+// Spec 3D-3: the Vermazer's grid position, (round(x), round(y)) wrapped into the maze, from
+// which the ghosts measure their distances and the direction to it. Whether a ghost's position
+// overlaps the Vermazer (its step blocked, the burst test) uses its exact footprint at its real
+// position (WP 06).
 function where(maze: Grid, p: Point): Point {
   return wrapped(maze, { x: Math.round(p.x), y: Math.round(p.y) });
 }
@@ -237,13 +240,15 @@ interface TickResult {
   readonly bursts: number;
 }
 
-// One tick of the ghosts, in their order. `vermazer` is where the Vermazer is when the ghosts
-// step (after its move, or where it died); `inPlay` whether it is in play then.
+// One tick of the ghosts, in their order. `vermazer` is the Vermazer's grid position when the
+// ghosts step (after its move, or where it died), and `body` its real position then, the
+// top-left corner of its exact footprint; `inPlay` whether it is in play then.
 function modelTick(
   world: World,
   ghosts: readonly Modelled[],
   tick: number,
   vermazer: Point,
+  body: Point,
   startsInPlay: boolean,
   chance: number,
   rng: Rng,
@@ -268,7 +273,7 @@ function modelTick(
     const open = (d: Dir): boolean => {
       const to = { x: from.x + d[0], y: from.y + d[1] };
       if (blocked(world, to)) return false;
-      if (inPlay && overlaps(maze, ghostBox(to), vermazerBox(vermazer))) {
+      if (inPlay && overlaps(maze, ghostBox(to), vermazerBox(body))) {
         note("blocked by the Vermazer");
         return false;
       }
@@ -303,7 +308,7 @@ function modelTick(
         overlaps(
           maze,
           ghostBox({ x: from.x + p[0], y: from.y + p[1] }),
-          vermazerBox(vermazer),
+          vermazerBox(body),
         )
       ) {
         if (draw() < chance) {
@@ -589,14 +594,13 @@ describe("2.4 Ghosts: every step follows the rules, in rough grids with nests", 
           const before = state;
           state = playOn(state, input);
           const inPlay = before.respawn === 0;
-          const vermazer = inPlay
-            ? where(maze, state.vermazer)
-            : where(maze, before.vermazer);
+          const body = inPlay ? state.vermazer : before.vermazer;
           const expected = modelTick(
             world,
             model,
             tick,
-            vermazer,
+            where(maze, body),
+            body,
             inPlay,
             chance,
             before.rng,
@@ -731,10 +735,10 @@ function check(
       report(`a ghost is not a ghost: ${JSON.stringify(g)}`);
     }
   }
-  // No ghost moves onto the Vermazer in play: a ghost overlapping the Vermazer, which was in play
-  // all tick, is where a ghost was before the tick.
+  // No ghost moves onto the Vermazer in play: a ghost overlapping the Vermazer's exact footprint
+  // (3D-3), which was in play all tick, is where a ghost was before the tick.
   if (before.respawn === 0 && after.respawn === 0) {
-    const vermazer = vermazerBox(where(maze, after.vermazer));
+    const vermazer = vermazerBox(after.vermazer);
     for (const g of after.ghosts) {
       if (
         overlaps(maze, ghostBox(g), vermazer) &&
