@@ -2,13 +2,15 @@
 
 Vermazer 3D is a first-person browser maze shooter: the rules of [Vermaze 82](https://github.com/martinjostrand-bit/snipes-web), a tribute to Snipes (1982, SuperSet Software), seen through the eyes of the Vermazer, with a radar and X-ray walls of its own. See [SPEC.md](SPEC.md) for the specification and [VERMAZE82-SPEC.md](VERMAZE82-SPEC.md) for the rules it inherits.
 
-> Status: version 0.1.0, the skeleton. The rules are copied from Vermaze 82 1.3.0 with their tests; the page shows the title and version. Nothing is drawn in 3D yet.
+> Status: version 0.1.0, working toward 0.2.0 (M1, walkable maze). The rules are copied from Vermaze 82 1.3.0 with their tests, and the Vermazer moves freely. The page opens straight into a walk through the maze, drawn in first person with Three.js, with no nests or Mazerats and no controls yet. `?seed=N` picks the maze.
 
 **Live:** https://vermazer-3d.martin-jo-strand.workers.dev
 
 ## Requirements
 
 - Node 24 (see `.nvmrc`)
+
+Three.js is the game's one runtime dependency: the 3D renderer that SPEC.md 3D-6 and 3D-11 name.
 
 ## Run, check, test, build
 
@@ -21,7 +23,7 @@ npm run build     # production build to dist/
 npm run test:e2e  # build, then Playwright tests in Chromium, Firefox and WebKit
 ```
 
-Install the Playwright browsers once with `npx playwright install`.
+Install the Playwright browsers once with `npx playwright install`. On Linux, Firefox runs headed to have WebGL, so `npm run test:e2e` needs a display, or `xvfb-run` (from xvfb) to make one; `npx playwright install --with-deps` installs it.
 
 `npm test` fails if line coverage of `src/core/` is below 90 %. ESLint forbids `Math.random` and `Date.now` in `src/core/`, so the game stays deterministic.
 
@@ -44,10 +46,13 @@ To roll back: `npx wrangler rollback`, or Cloudflare dashboard → Worker → **
 | Path                | Purpose                                                    |
 | ------------------- | ---------------------------------------------------------- |
 | `src/core/`         | Pure game logic, copied from Vermaze 82 1.3.0              |
+| `src/render/`       | Three.js renderer and its pure camera and wall functions   |
+| `src/page.ts`       | The page's options and its game loop, as pure functions    |
 | `src/main.ts`       | Entry point                                                |
 | `tests/unit/`       | Unit tests                                                 |
 | `tests/sim/`        | Headless whole-game simulations                            |
 | `tests/e2e/`        | Playwright tests                                           |
+| `scripts/e2e.js`    | Runs the Playwright tests, in a virtual display if needed  |
 | `.github/`          | Workflows and Dependabot                                   |
 | `SPEC.md`           | Specification                                              |
 | `VERMAZE82-SPEC.md` | Frozen copy of the Vermaze 82 specification, for its rules |

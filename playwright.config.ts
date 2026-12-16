@@ -13,7 +13,18 @@ export default defineConfig({
   use: { baseURL },
   projects: [
     { name: "chromium", use: { ...devices["Desktop Chrome"] } },
-    { name: "firefox", use: { ...devices["Desktop Firefox"] } },
+    {
+      name: "firefox",
+      use: {
+        ...devices["Desktop Firefox"],
+        // The page needs WebGL (3D-6). Headless Firefox on Linux has none (Mozilla bug
+        // 1375585), so there it runs headed, in a virtual display if there is no other
+        // (scripts/e2e.js), and with no GPU its blocklist is overridden to use software
+        // rendering.
+        headless: process.platform !== "linux",
+        launchOptions: { firefoxUserPrefs: { "webgl.force-enabled": true } },
+      },
+    },
     { name: "webkit", use: { ...devices["Desktop Safari"] } },
   ],
   webServer: process.env["BASE_URL"]
