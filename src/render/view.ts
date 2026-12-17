@@ -26,11 +26,13 @@ function shortest(a: number, b: number, size: number): number {
 
 // Spec 3D-6, Camera: at the Vermazer's centre, interpolated `alpha` of a tick from `previous`
 // to `current` the short way across a maze edge, but not on the tick of a start or respawn;
-// at the heading of the last tick (3D-4).
+// at the heading of the last tick plus the mouse turn `pendingTurn` not yet given to a tick
+// (3D-4, Mouse turning).
 export function cameraView(
   previous: GameState,
   current: GameState,
   alpha: number,
+  pendingTurn = 0,
 ): CameraView {
   const now = current.vermazer;
   const jumped =
@@ -41,7 +43,7 @@ export function cameraView(
     x: from.x + HALF + alpha * shortest(from.x, now.x, width),
     y: from.y + HALF + alpha * shortest(from.y, now.y, height),
     height: CAMERA_HEIGHT,
-    heading: now.heading,
+    heading: now.heading + pendingTurn,
   };
 }
 

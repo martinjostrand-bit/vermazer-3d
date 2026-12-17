@@ -29,10 +29,12 @@ export function newWalk(seed: number): GameState {
 // Spec 4.3: the accumulator loop of `advance` (core/loop.ts) for the interim walk, which passes
 // the state to each step with `cleared` set to false, so the empty level never ends (3D-12,
 // until WP 12). `previous` is the state one tick before `state`, for the camera (3D-6), or
-// undefined when no tick ran.
+// undefined when no tick ran. `input` is every tick's input, or a function called once per
+// tick, in order, for that tick's input, so that the page's mouse turn goes to the next tick
+// only (3D-4).
 export function advanceWalk(
   state: GameState,
-  input: InputState,
+  input: InputState | (() => InputState),
   carriedMs: number,
   elapsedMs: number,
 ): { state: GameState; previous?: GameState; carriedMs: number } {
@@ -41,7 +43,10 @@ export function advanceWalk(
   let time = carriedMs + elapsedMs;
   while (time >= TICK_MS) {
     previous = current;
-    current = step({ ...current, cleared: false }, input);
+    current = step(
+      { ...current, cleared: false },
+      typeof input === "function" ? input() : input,
+    );
     time -= TICK_MS;
   }
   return { state: current, previous, carriedMs: time };
