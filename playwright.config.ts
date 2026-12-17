@@ -7,6 +7,9 @@ export default defineConfig({
   testDir: "tests/e2e",
   forbidOnly: !!process.env["CI"],
   retries: process.env["CI"] ? 1 : 0,
+  // Locally, Chromium's software WebGL keeps every core busy; with Playwright's default of
+  // half the cores as workers, Firefox then starts too slowly and its first tests time out.
+  workers: process.env["CI"] ? undefined : 3,
   reporter: process.env["CI"]
     ? [["list"], ["html", { open: "never" }]]
     : "list",
