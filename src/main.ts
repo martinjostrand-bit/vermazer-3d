@@ -1,4 +1,7 @@
 import { TICK_MS } from "./core/loop";
+import { generateMaze } from "./core/maze";
+import { isSkill } from "./core/skill";
+import type { GameState } from "./core/state";
 import {
   ignoreHeld,
   moveMouse,
@@ -14,38 +17,56 @@ import {
 } from "./input/controls";
 import { advanceWalk, newWalk, pageOptions } from "./page";
 import { createRenderer } from "./render/scene";
-import { cameraView } from "./render/view";
+import { cameraView, driftView } from "./render/view";
 
-// Spec 4.3 and 3D-12 (interim behaviour): the page opens straight into the walk at A1, with the
-// seed from `?seed=N` or its own, and runs it in a fixed-tick loop on `requestAnimationFrame`,
-// with the controls and pause of 3D-4. Pause belongs to the page loop, which runs no tick while
-// paused (3).
+// Spec 3D-5, 4.3 and 3D-12 (interim behaviour): the page opens on the splash screen, over the
+// drift through the maze of seed 1. Enter or a click there starts the walk at the skill level
+// shown, and Space a campaign at A1, each with the seed from `?seed=N` or a new one of the
+// page's own; the walk runs in a fixed-tick loop on `requestAnimationFrame`, with the controls
+// and pause of 3D-4, until it is over and the splash shows again. Pause belongs to the page
+// loop, which runs no tick while paused (3).
 const SENSITIVITY_KEY = "vermazer-3d.sensitivity";
+const SKILL_KEY = "vermazer-3d.skill";
+const DRIFT_MAZE = generateMaze(1);
 
 const canvas = document.getElementById("game") as HTMLCanvasElement;
+const splash = document.getElementById("splash") as HTMLElement;
+const prompt = document.getElementById("prompt") as HTMLElement;
+const shownSkill = document.getElementById("skill") as HTMLElement;
+const shownVersion = document.getElementById("version") as HTMLElement;
 const overlay = document.getElementById("paused") as HTMLElement;
 const slider = document.getElementById("sensitivity") as HTMLInputElement;
 const shown = document.getElementById("sensitivity-value") as HTMLElement;
 const draw = createRenderer(canvas);
-const { seed } = pageOptions(
-  location.search,
-  Math.floor(Math.random() * 2 ** 32),
-);
 
-let state = newWalk(seed);
-let previous = state;
+// The game played, or undefined while the splash screen shows.
+let state: GameState | undefined;
+let previous: GameState | undefined;
 let carriedMs = 0;
 let lastTime: number | undefined;
+let splashTime: number | undefined;
 let controls = newControls();
 let paused = false;
-let sensitivity = sensitivityFrom(readStored());
+let sensitivity = sensitivityFrom(readStored(SENSITIVITY_KEY));
+// Spec 3, Title: the last skill level started, or A1 if none is stored or it is not one.
+let skill = readStored(SKILL_KEY) ?? "";
+if (!isSkill(skill)) skill = "A1";
 
-// Spec 3D-4, Sensitivity: if storage is not available, the setting works for the page's life.
-function readStored(): string | null {
+// Spec 3D-4 and 3 (Title): if storage is not available, the sensitivity and the last skill
+// level started work for the page's life.
+function readStored(key: string): string | null {
   try {
-    return localStorage.getItem(SENSITIVITY_KEY);
+    return localStorage.getItem(key);
   } catch {
     return null;
+  }
+}
+
+function store(key: string, value: string): void {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // Kept for the page's life only.
   }
 }
 
@@ -57,11 +78,37 @@ function showSensitivity(): void {
 function setSensitivity(value: number): void {
   sensitivity = value;
   showSensitivity();
-  try {
-    localStorage.setItem(SENSITIVITY_KEY, String(value));
-  } catch {
-    // Kept for the page's life only.
-  }
+  store(SENSITIVITY_KEY, String(value));
+}
+
+// Spec 3D-5: a game at `level`, with the seed from `?seed=N` or a new one. A game started at the
+// skill level shown stores it as the last one started; a campaign does not (2.11).
+function startGame(level: string, stored: boolean): void {
+  if (stored) store(SKILL_KEY, level);
+  const { seed } = pageOptions(
+    location.search,
+    Math.floor(Math.random() * 2 ** 32),
+  );
+  state = newWalk(seed, level);
+  splash.hidden = true;
+  requestLock();
+}
+
+// Spec 3, Title: a letter A-Z, in either case, sets the skill level's letter, a digit 1-9 its
+// digit; Enter starts a game at it and Space a campaign at A1. Other keys do nothing.
+function splashKey(key: string): void {
+  if (key === "Enter") startGame(skill, true);
+  else if (key === " ") startGame("A1", false);
+  else if (/^[a-z]$/i.test(key)) skill = key.toUpperCase() + skill[1];
+  else if (/^[1-9]$/.test(key)) skill = skill[0] + key;
+  shownSkill.textContent = skill;
+}
+
+// Spec 3.1, Blinking text: the prompt's opacity falls from 1 to 0.15 over 800 ms and rises back
+// over 800 ms, `ms` after the splash showed.
+function blink(ms: number): number {
+  const phase = ms % 1600;
+  return 1 - (0.85 * Math.min(phase, 1600 - phase)) / 800;
 }
 
 // Spec 3D-4, Pointer lock and Held inputs. Browsers refuse the lock without a user gesture,
@@ -86,7 +133,9 @@ function resume(): void {
 
 window.addEventListener("keydown", (event) => {
   controls = pressKey(controls, event.key);
-  if (!event.repeat && event.key.toLowerCase() === "p") {
+  if (state === undefined) {
+    if (!event.repeat) splashKey(event.key);
+  } else if (!event.repeat && event.key.toLowerCase() === "p") {
     if (paused) resume();
     else pause();
   } else if (paused && event.key === "ArrowRight") {
@@ -100,14 +149,17 @@ window.addEventListener("keydown", (event) => {
 window.addEventListener("keyup", (event) => {
   controls = releaseKey(controls, event.key);
 });
-// A click (of the left button) on the overlay, but not on its sensitivity setting, resumes;
-// one on the game without the lock requests it again. Both after the button is held, so that it
-// is ignored (3D-4).
+// A click (of the left button) on the splash, but not on its link, starts a game; one on the
+// pause overlay, but not on its sensitivity setting, resumes; one on the game without the lock
+// requests it again. Each after the button is held, so that it is ignored (3D-4).
 window.addEventListener("mousedown", (event) => {
   controls = pressButton(controls, event.button);
   if (event.button !== 0) return;
-  if (paused) {
-    if (!(event.target as Element).closest("label")) resume();
+  const target = event.target as Element;
+  if (state === undefined) {
+    if (!target.closest("a")) startGame(skill, true);
+  } else if (paused) {
+    if (!target.closest("label")) resume();
   } else if (document.pointerLockElement !== canvas) {
     requestLock();
   }
@@ -116,7 +168,11 @@ window.addEventListener("mouseup", (event) => {
   controls = releaseButton(controls, event.button);
 });
 window.addEventListener("mousemove", (event) => {
-  if (!paused && document.pointerLockElement === canvas) {
+  if (
+    state !== undefined &&
+    !paused &&
+    document.pointerLockElement === canvas
+  ) {
     controls = moveMouse(controls, event.movementX, sensitivity);
   }
 });
@@ -133,16 +189,30 @@ slider.addEventListener("input", () => {
 
 // Spec 3D-4: losing the lock while a game is played pauses it.
 document.addEventListener("pointerlockchange", () => {
-  if (!paused && document.pointerLockElement === null) pause();
+  if (state !== undefined && !paused && document.pointerLockElement === null) {
+    pause();
+  }
 });
 
 function frame(time: number): void {
+  if (state === undefined) {
+    // Spec 3D-5: the splash's time starts at its first frame.
+    splashTime ??= time;
+    prompt.style.opacity = String(blink(time - splashTime));
+    draw(DRIFT_MAZE, driftView(DRIFT_MAZE, time - splashTime));
+  } else {
+    playFrame(time, state);
+  }
+  requestAnimationFrame(frame);
+}
+
+function playFrame(time: number, current: GameState): void {
   const elapsedMs = time - (lastTime ?? time);
   lastTime = time;
   // No tick runs while paused. Each tick takes its own input, so the mouse turn goes to the
   // next tick only (3D-4).
   const result = advanceWalk(
-    state,
+    current,
     () => {
       const next = tickInput(controls);
       controls = next.controls;
@@ -151,16 +221,30 @@ function frame(time: number): void {
     carriedMs,
     paused ? 0 : elapsedMs,
   );
-  previous = result.previous ?? previous;
+  previous = result.previous ?? previous ?? current;
   state = result.state;
   carriedMs = result.carriedMs;
   draw(
     state.maze,
     cameraView(previous, state, carriedMs / TICK_MS, pendingTurn(controls)),
   );
-  requestAnimationFrame(frame);
+  if (state.gameOver) showSplash();
+}
+
+// Spec 3D-12 (until WP 17): a game that is over returns to the splash, which shows the last
+// skill level shown, with its time from 0 again (3.1). The page exits the lock, which does not
+// pause (3D-4).
+function showSplash(): void {
+  state = undefined;
+  previous = undefined;
+  carriedMs = 0;
+  lastTime = undefined;
+  splashTime = undefined;
+  splash.hidden = false;
+  document.exitPointerLock?.();
 }
 
 showSensitivity();
-requestLock();
+shownSkill.textContent = skill;
+shownVersion.textContent = `v${__APP_VERSION__}`;
 requestAnimationFrame(frame);

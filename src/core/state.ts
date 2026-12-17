@@ -588,7 +588,7 @@ function safeSpot(
 // Spec 3D-3 and 2.10: the heading of the first open side of the room at `at`, in the order
 // east, south, west, north. In a generated maze every room has one, because the rooms form a
 // tree; in a maze that is not one, a room with none faces east.
-function startHeading(maze: Grid, at: Point): number {
+export function startHeading(maze: Grid, at: Point): number {
   const open = openSides(maze, roomOf(maze, at));
   const sides = ["right", "bottom", "left", "top"] as const;
   return (
