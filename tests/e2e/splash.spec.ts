@@ -554,11 +554,13 @@ test.describe("3D-5 Splash screen: Enter, click and Space start a game", () => {
 });
 
 // Spec 3D-5, 2.6 and 2.2: which skill level a game is played at, seen in the walk (3D-12) of
-// seed 1. Its Vermazer starts facing south, with the wall north of it 3 cells away. Holding S
-// backs it into that wall: at A1 it stops flush against it and stays there; at Z9, with deadly
-// walls and 2 lives, it dies touching the wall, respawns in another block 2 s later, backs into
-// a wall there and dies again, with no life left, so its last view is far from A1's.
-async function lastViewBackingUp(
+// seed 1. Its Vermazer starts facing south, with the wall north of it 3 cells away. Backing
+// into that wall with S for half a second: at A1 it stops flush against it and stays there; at
+// Z9, with deadly walls and 2 lives, it dies touching the wall within a quarter of a second and
+// respawns 2 s later in a block far away, where it stands still with a life left, so the game
+// goes on (it is not over) and its view is far from A1's. The view is taken 4 s after the start,
+// well after that respawn.
+async function viewAfterBackingUp(
   page: Page,
   skill: string,
   key: "Enter" | " ",
@@ -570,9 +572,12 @@ async function lastViewBackingUp(
   await start(page, key);
   await page.waitForTimeout(300);
   await page.keyboard.down("s");
-  await page.waitForTimeout(5000);
+  await page.waitForTimeout(500);
   await page.keyboard.up("s");
-  return steadyView(page);
+  await page.waitForTimeout(3200);
+  const view = await steadyView(page);
+  await expect(prompt(page)).toBeHidden();
+  return view;
 }
 
 test.describe("3D-5 Splash screen: the game's skill level", () => {
@@ -582,8 +587,8 @@ test.describe("3D-5 Splash screen: the game's skill level", () => {
 
   test("Enter starts a game at the skill level shown", async ({ page }) => {
     test.setTimeout(60_000);
-    const atA1 = await lastViewBackingUp(page, "A1", "Enter");
-    const atZ9 = await lastViewBackingUp(page, "Z9", "Enter");
+    const atA1 = await viewAfterBackingUp(page, "A1", "Enter");
+    const atZ9 = await viewAfterBackingUp(page, "Z9", "Enter");
     expect(atZ9.equals(atA1)).toBe(false);
   });
 
@@ -591,8 +596,49 @@ test.describe("3D-5 Splash screen: the game's skill level", () => {
     page,
   }) => {
     test.setTimeout(60_000);
-    const atA1 = await lastViewBackingUp(page, "A1", "Enter");
-    const campaign = await lastViewBackingUp(page, "Z9", " ");
+    const atA1 = await viewAfterBackingUp(page, "A1", "Enter");
+    const campaign = await viewAfterBackingUp(page, "Z9", " ");
     expect(campaign.equals(atA1)).toBe(true);
+  });
+});
+
+// Spec 3D-12 (until WP 17, a game that is over returns to the splash), 2.2 and 3D-5. At Z9 the
+// walk of seed 1, backing into walls with S held, loses its first life about 0.15 s after the
+// start and its second and last about 2.4 s after it, and is over at the end of the 120th tick
+// after that, about 4.4 s after the start (tests/unit/page.test.ts). The page's game time never
+// runs ahead of the time since the start, so 3 s after the start the game is not yet over.
+test.describe("3D-12 Interim behaviour: a game that is over returns to the splash (2.2)", () => {
+  test("a lost game at Z9 returns to the splash with its prompt, and Enter starts again", async ({
+    page,
+  }) => {
+    test.setTimeout(60_000);
+    const { errors, lockRequests } = await open(page);
+    await page.keyboard.press("z");
+    await page.keyboard.press("9");
+    await expectSkill(page, "Z9");
+    const started = Date.now();
+    await start(page, "Enter");
+    await expect.poll(lockRequests).toBeGreaterThanOrEqual(1);
+    const requestsInGame = lockRequests();
+    await page.waitForTimeout(Math.max(0, started + 300 - Date.now()));
+    await page.keyboard.down("s");
+
+    // Not over at the last death: the splash is not back 3 s after the start.
+    await page.waitForTimeout(Math.max(0, started + 3000 - Date.now()));
+    expect(await prompt(page).isVisible()).toBe(false);
+
+    await expect(prompt(page)).toBeVisible({ timeout: 20_000 });
+    await page.keyboard.up("s");
+    await expect(paused(page)).toBeHidden();
+    await expect(visibleText(page, "Vermazer 3D")).toBeVisible();
+    // The splash shows the last skill level shown (3), and its drift runs again.
+    await expectSkill(page, "Z9");
+    await expectViewChangedFrom(page, await shot(page));
+
+    // Enter on the splash starts a new game, which requests the lock again.
+    await start(page, "Enter");
+    await expect.poll(lockRequests).toBeGreaterThan(requestsInGame);
+    await expect(paused(page)).toBeHidden();
+    expect(errors).toEqual([]);
   });
 });

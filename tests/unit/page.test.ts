@@ -264,3 +264,104 @@ describe("3D-12 Interim walk: never ends by clearing", () => {
     );
   });
 });
+
+// Spec 2.2 and 3D-12 (until WP 17, a game that is over returns to the splash): the walk has no
+// nests or enemies, so the core counts its empty level as cleared and never sets `gameOver`
+// itself (2.7). The page's walk is still over, as in 2.2, at the end of the 120th tick after
+// the death that leaves no lives: `advanceWalk` returns that tick's state with `gameOver` set,
+// and a walk that is over runs no further tick, as `step` returns a game that is over
+// unchanged. The page then returns to the splash (tests/e2e/splash.spec.ts).
+describe("2.2 Lives: the walk is over at the end of the 120th tick after the last death (3D-12)", () => {
+  const BACK: InputState = { ...NO_INPUT, forward: -1 };
+
+  // Steps the walk one tick per frame with `input` for up to `ticks` ticks, stopping at the
+  // first state that is over. Returns that state and the ticks on which a life was lost.
+  function walkTickByTick(
+    walk: GameState,
+    input: InputState,
+    ticks: number,
+  ): { state: GameState; deaths: number[] } {
+    let result = { state: walk, carriedMs: 0 };
+    const deaths: number[] = [];
+    for (let i = 0; i < ticks && !result.state.gameOver; i++) {
+      const lives = result.state.lives;
+      result = page.advanceWalk(result.state, input, result.carriedMs, TICK_MS);
+      if (result.state.lives < lives) deaths.push(result.state.ticks);
+    }
+    return { state: result.state, deaths };
+  }
+
+  it("after the last death, is over after exactly 120 ticks and not after 119", () => {
+    // A hand-built state at the end of the tick of the last death: no lives left, out of play
+    // for 120 ticks.
+    const dead: GameState = {
+      ...page.newWalk(5, "Z9"),
+      lives: 0,
+      respawn: 120,
+    };
+    const at119 = page.advanceWalk(dead, NO_INPUT, 0, 119.5 * TICK_MS);
+    expect(at119.state.ticks).toBe(119);
+    expect(at119.state.gameOver).toBe(false);
+    const at120 = page.advanceWalk(
+      at119.state,
+      NO_INPUT,
+      at119.carriedMs,
+      TICK_MS,
+    );
+    expect(at120.state.ticks).toBe(120);
+    expect(at120.state.gameOver).toBe(true);
+    expect(at120.state.lives).toBe(0);
+    expect(at120.state.respawn).toBeGreaterThan(0);
+  });
+
+  it("at Z9, backing into walls at seed 1, is over 120 ticks after its second death, not before", () => {
+    const { state, deaths } = walkTickByTick(page.newWalk(1, "Z9"), BACK, 600);
+    expect(deaths).toHaveLength(2);
+    expect(state.gameOver).toBe(true);
+    expect(state.lives).toBe(0);
+    expect(state.ticks).toBe(deaths[1] + 120);
+  });
+
+  it("runs no tick after the end, also within one long frame, and stays over", () => {
+    const { deaths } = walkTickByTick(page.newWalk(1, "Z9"), BACK, 600);
+    const over = page.advanceWalk(
+      page.newWalk(1, "Z9"),
+      BACK,
+      0,
+      600 * TICK_MS,
+    );
+    expect(over.state.gameOver).toBe(true);
+    expect(over.state.ticks).toBe(deaths[1] + 120);
+    const later = page.advanceWalk(
+      over.state,
+      BACK,
+      over.carriedMs,
+      30 * TICK_MS,
+    );
+    expect(later.state.gameOver).toBe(true);
+    expect(played(later.state)).toEqual(played(over.state));
+  });
+
+  it("is not over while a life is left: one death at Z9, then standing still", () => {
+    const backed = page.advanceWalk(
+      page.newWalk(1, "Z9"),
+      BACK,
+      0,
+      30.5 * TICK_MS,
+    );
+    expect(backed.state.ticks).toBe(30);
+    expect(backed.state.lives).toBe(1);
+    const { state } = walkTickByTick(backed.state, NO_INPUT, 600);
+    expect(state.ticks).toBe(630);
+    expect(state.lives).toBe(1);
+    expect(state.respawn).toBe(0);
+    expect(state.gameOver).toBe(false);
+  });
+
+  it("is never over at A1, where backing into a wall stops flush", () => {
+    const { state, deaths } = walkTickByTick(page.newWalk(1, "A1"), BACK, 600);
+    expect(deaths).toEqual([]);
+    expect(state.ticks).toBe(600);
+    expect(state.gameOver).toBe(false);
+  });
+});
