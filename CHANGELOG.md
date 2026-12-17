@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.0 – unreleased – M1, Walkable maze
+## 0.2.0 – 2026-12-17 – M1, Walkable maze
 
 - The Vermazer moves and turns freely, with flush stops, slides along walls and wrap-around; it is hit by its exact footprint, and deadly walls kill it.
 - The maze is drawn in first person with Three.js, with fog and no seam across its edges.
