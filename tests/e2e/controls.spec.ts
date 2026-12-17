@@ -1,8 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
 
 // Spec 3D-4 (Controls, Pointer lock, Sensitivity, Held inputs, the context menu), 3D-5 (Paused
-// overlay), 3D-12 (Interim behaviour: until WP 10 the page opens straight into a game at A1) and
-// 3D-12.1 WP 09.
+// overlay; the splash screen, on which Enter starts a game) and 3D-12.1 WP 09. 6.3 rule 2, WP 10:
+// the page now opens on the splash screen, so each test starts its game with Enter there.
 //
 // The page's own pointer lock cannot be taken in a test browser reliably, so before the page's
 // scripts run, the test replaces it (`lockScript`): `Element.prototype.requestPointerLock`
@@ -71,7 +71,17 @@ interface TestWindow {
   __contextMenus: boolean[];
 }
 
-// Opens the page with the pointer lock granted or refused, and collects its errors.
+const PROMPT = "Click or press Enter to play";
+
+// Starts a game from the splash screen with Enter (3D-5), and waits until the splash has gone.
+async function startGame(page: Page): Promise<void> {
+  await expect(page.getByText(PROMPT, { exact: true })).toBeVisible();
+  await page.keyboard.press("Enter");
+  await expect(page.getByText(PROMPT, { exact: true })).toBeHidden();
+}
+
+// Opens the page with the pointer lock granted or refused, starts a game, and collects its
+// errors.
 async function open(
   page: Page,
   grant: boolean,
@@ -85,6 +95,7 @@ async function open(
   await page.addInitScript({ content: lockScript(grant) });
   await page.goto(path);
   await expect(page.locator("canvas").first()).toBeVisible();
+  await startGame(page);
   return errors;
 }
 
@@ -171,7 +182,7 @@ async function pause(page: Page): Promise<void> {
 }
 
 test.describe("3D-4 Pointer lock: starting a game requests it", () => {
-  test("opening the page into a game requests the lock and plays with it", async ({
+  test("starting a game from the splash requests the lock and plays with it", async ({
     page,
   }) => {
     await open(page, true);
@@ -451,6 +462,7 @@ test.describe("3D-4 Sensitivity on the pause overlay", () => {
     await expect.poll(() => sliderValue(page)).toBeCloseTo(0.5, 6);
     await page.reload();
     await expect(page.locator("canvas").first()).toBeVisible();
+    await startGame(page);
     await pause(page);
     expect(await sliderValue(page)).toBeCloseTo(0.5, 6);
   });
@@ -462,6 +474,7 @@ test.describe("3D-4 Sensitivity on the pause overlay", () => {
       SENSITIVITY_KEY,
     );
     await page.reload();
+    await startGame(page);
     await pause(page);
     expect(await sliderValue(page)).toBeCloseTo(2.9, 6);
     for (let i = 0; i < 3; i++) await page.keyboard.press("ArrowRight");
@@ -474,6 +487,7 @@ test.describe("3D-4 Sensitivity on the pause overlay", () => {
       SENSITIVITY_KEY,
     );
     await page.reload();
+    await startGame(page);
     await pause(page);
     for (let i = 0; i < 3; i++) await page.keyboard.press("ArrowLeft");
     await expect.poll(() => sliderValue(page)).toBeCloseTo(0.2, 6);
@@ -496,6 +510,7 @@ test.describe("3D-4 Sensitivity on the pause overlay", () => {
         stored,
       ] as const);
       await page.reload();
+      await startGame(page);
       await pause(page);
       expect(await sliderValue(page)).toBeCloseTo(shown, 6);
     });

@@ -20,6 +20,10 @@ import { playOn } from "../play-on";
 // - `newWalk(seed)` is the page's game for a seed until WP 10 and WP 12: the core's new game
 //   for that seed at A1 (`createGame(seed)`, the page opening straight into a game at A1), with
 //   no nests, so that no Mazerats are spawned (3D-12, until WP 12).
+// - `newWalk(seed, skill)` is the page's game at a skill level, from WP 10 on (3D-5: Enter on
+//   the splash starts a game at the skill level shown, and Space a campaign at A1): the core's
+//   new game for that seed at that skill level (`createGame(seed, skill)`), with no nests, as
+//   above; `newWalk(seed)` stays the game at A1.
 // - `advanceWalk(state, input, carriedMs, elapsedMs)` is the fixed-tick loop of 4.3 for the
 //   interim walk: like `advance` in `src/core/loop.ts`, it runs one tick for every whole
 //   `TICK_MS` in the time carried over plus the frame's, and carries the rest over, returning
@@ -113,6 +117,50 @@ describe("3D-12 Interim walk: the page's game", () => {
 
   it("differs between two seeds", () => {
     expect(page.newWalk(1).maze).not.toEqual(page.newWalk(2).maze);
+  });
+});
+
+describe("3D-5 Splash screen: the game at the skill level shown", () => {
+  it.each([
+    [7, "C5"],
+    [2024, "M1"],
+    [2024, "Z9"],
+    [UINT32_MAX, "K6"],
+  ])(
+    "is the core's new game for seed %s at %s, with no nests",
+    (seed, skill) => {
+      const walk = page.newWalk(seed, skill);
+      const game = createGame(seed, skill);
+      expect(walk.skill).toBe(skill);
+      expect(walk.maze).toEqual(game.maze);
+      expect(walk.vermazer).toEqual(game.vermazer);
+      expect(walk.lives).toBe(game.lives);
+      expect(walk.score).toBe(0);
+      expect(walk.ticks).toBe(0);
+      expect(walk.respawn).toBe(0);
+      expect(walk.cleared).toBe(false);
+      expect(walk.gameOver).toBe(false);
+      expect(walk.nests).toEqual([]);
+      expect(walk.mazerats).toEqual([]);
+      expect(walk.ghosts).toEqual([]);
+    },
+  );
+
+  it("has the digit's lives (2.6): 2 at Z9, 4 at K6, 5 at C5", () => {
+    expect(page.newWalk(3, "Z9").lives).toBe(2);
+    expect(page.newWalk(3, "K6").lives).toBe(4);
+    expect(page.newWalk(3, "C5").lives).toBe(5);
+  });
+
+  it("at M-Z has deadly walls: backing into the wall at seed 1's start kills (3D-3)", () => {
+    // Seed 1's Vermazer starts 3 cells south of the wall north of it, facing south.
+    const back: InputState = { ...NO_INPUT, forward: -1 };
+    const atZ9 = playOnTicks(page.newWalk(1, "Z9"), back, 30);
+    expect(atZ9.lives).toBe(1);
+    expect(atZ9.respawn).toBeGreaterThan(0);
+    const atA1 = playOnTicks(page.newWalk(1, "A1"), back, 30);
+    expect(atA1.lives).toBe(5);
+    expect(atA1.respawn).toBe(0);
   });
 });
 
