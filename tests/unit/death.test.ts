@@ -49,7 +49,7 @@ import { playOn as step } from "../play-on";
 // four of a shot.
 //
 // Spec 3D-3 and 3D-12 (WP 05): the Vermazer moves by forward, strafe and turn, 1/3 cell per
-// tick, and until WP 11 fires the shot of 2.5 nearest its heading. In the tests' arenas it faces
+// tick, and fires along its heading (3D-3, Firing). In the tests' arenas it faces
 // right (heading 0), so forward moves it right and fire shoots right. Whether a Mazerat or a
 // shot overlaps the Vermazer is judged by its exact footprint, [x, x + 4) x [y, y + 4): they
 // overlap when they share an area greater than zero (3D-3, WP 06); the exact footprint is
@@ -307,17 +307,11 @@ function facingRight(state: GameState): GameState {
   return { ...state, vermazer: { ...state.vermazer, heading: 0 } };
 }
 
-// The Vermazer's shots in `after` that are not a shot of `before` moved on by one cell or left
-// where it was (2.5: a shot does not step on every tick), that is, the shots fired this tick.
+// The Vermazer's shots in `after` that were fired on the tick from `before`.
 function newShots(before: GameState, after: GameState): GameState["shots"] {
-  const { maze } = after;
-  const flown = new Set(
-    before.shots.flatMap((s) => [
-      `${mod(s.x + s.dx, maze.width)},${mod(s.y + s.dy, maze.height)},${s.dx},${s.dy}`,
-      `${s.x},${s.y},${s.dx},${s.dy}`,
-    ]),
-  );
-  return after.shots.filter((s) => !flown.has(`${s.x},${s.y},${s.dx},${s.dy}`));
+  // Each shot fired gets the next number (WP 10), so a new shot has a number above all the
+  // shots fired before.
+  return after.shots.filter((s) => (s.number ?? 0) > before.shotsFired);
 }
 
 // A shot from the left that enters the Vermazer's footprint on its second move, on the third
@@ -580,8 +574,8 @@ describe("2.2 Vermazer / 2.4 Mazerats: instant death on being hit by a Mazerat's
   });
 
   it("is not hurt by its own straight shot, even when it comes round the maze to it", () => {
-    // A lane 64 cells round: the shot fired right comes round to the Vermazer's left side, 58
-    // steps on, on tick 97 (2.5, WP 16c).
+    // A lane 64 cells round: the shot fired right, 0.6 cells a tick (3D-3), comes round to the
+    // Vermazer about 98 ticks on and flies through it, as it has not bounced.
     const lane = grid(64, 8);
     const at = { x: 10, y: 2 };
     let state = arena({ maze: lane, vermazer: at });
@@ -591,9 +585,18 @@ describe("2.2 Vermazer / 2.4 Mazerats: instant death on being hit by a Mazerat's
       state = step(state, tick === 1 ? FIRE : NO_INPUT);
       expect(state.lives, `tick ${tick}`).toBe(lives);
       expect(state.respawn, `tick ${tick}`).toBe(0);
-      if (state.shots.some((s) => s.x === at.x - SHOT)) cameRound = true;
+      // Its footprint overlaps the Vermazer's (the rows always do).
+      if (
+        state.shots.some(
+          (s) =>
+            mod(s.x - at.x, lane.width) < VERMAZER ||
+            mod(at.x - s.x, lane.width) < SHOT,
+        )
+      ) {
+        cameRound = true;
+      }
     }
-    // Guard: the shot came round to just left of the Vermazer.
+    // Guard: the shot came round over the Vermazer.
     expect(cameRound).toBe(true);
   });
 });

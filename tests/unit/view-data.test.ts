@@ -46,8 +46,7 @@ const MAZERATS_THAT_FIRED = "fired";
 // The view-only data the 3D view uses, which stays (3D-11, Modules).
 const KEPT = ["nextId", "bursts", "shotsFired", "motion"] as const;
 
-// Spec 3D-12 (until WP 11): turns the Vermazer in `state` to face d and fires, so that the
-// shot of 2.5 goes d.
+// Spec 3D-3: turns the Vermazer in `state` to face d and fires, so that the shot goes d.
 function fire(state: GameState, d: Dir): InputState {
   return aim(state, d);
 }
