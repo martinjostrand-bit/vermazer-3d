@@ -2,7 +2,7 @@
 
 Vermazer 3D is a first-person browser maze shooter: the rules of [Vermaze 82](https://github.com/martinjostrand-bit/snipes-web), a tribute to Snipes (1982, SuperSet Software), seen through the eyes of the Vermazer, with a radar and X-ray walls of its own. See [SPEC.md](SPEC.md) for the specification and [VERMAZE82-SPEC.md](VERMAZE82-SPEC.md) for the rules it inherits.
 
-> Status: version 0.1.0, working toward 0.2.0 (M1, walkable maze). The rules are copied from Vermaze 82 1.3.0 with their tests, and the Vermazer moves freely. The page opens straight into a walk through the maze, drawn in first person with Three.js, with no nests or Mazerats. W, A, S, D and the arrow keys move and turn, the mouse turns while the pointer is locked, and P pauses, with the mouse sensitivity on the pause overlay. `?seed=N` picks the maze.
+> Status: version 0.2.0 (M1, walkable maze), working toward 0.3.0 (M2, creatures and shooting). The rules are copied from Vermaze 82 1.3.0 with their tests, and the Vermazer moves freely. The page opens on the splash screen, over a drift through the maze; letters and digits set the skill level, and Enter or a click starts a walk through the maze at it, drawn in first person with Three.js, with no nests or Mazerats yet; a game whose last life is lost returns to the splash. W, A, S, D and the arrow keys move and turn, the mouse turns while the pointer is locked, and P pauses, with the mouse sensitivity on the pause overlay. `?seed=N` picks the maze.
 
 **Live:** https://vermazer-3d.martin-jo-strand.workers.dev
 

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.0 – unreleased – M1, Walkable maze
+
+- The Vermazer moves and turns freely, with flush stops, slides along walls and wrap-around; it is hit by its exact footprint, and deadly walls kill it.
+- The maze is drawn in first person with Three.js, with fog and no seam across its edges.
+- W, A, S, D and the arrow keys move and turn, the mouse turns while the pointer is locked, and P pauses, with the mouse sensitivity on the pause overlay.
+- The page opens on the splash screen, over a drift through the maze. Letters and digits set the skill level, Enter or a click starts a game at it, and Space a campaign at A1. The last skill level started is stored, and a lost game returns to the splash.
+- Until M2 every game, a campaign's included, is a walk through the maze with no nests or Mazerats.
+
 ## 0.1.0 – unreleased – Skeleton
 
 - Tooling, CI and publishing set up as for Vermaze 82.
