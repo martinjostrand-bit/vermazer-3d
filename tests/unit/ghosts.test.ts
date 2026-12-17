@@ -41,7 +41,7 @@ import { playOn as step } from "../play-on";
 // spawn (`Nest.wait`, WP 09) never runs out, unless a test gives it one.
 //
 // Spec 3D-3 and 3D-12 (WP 05): the Vermazer moves 1/3 cell per tick by forward, strafe and turn,
-// and until WP 11 fires the shot of 2.5 nearest its heading. In the tests' arenas it faces right
+// and fires along its heading (3D-3, Firing). In the tests' arenas it faces right
 // (heading 0). The ghosts measure their distances and the direction to it from its grid
 // position (round(x), round(y)); overlapping it is judged by its exact footprint (3D-3, WP 06),
 // which tests/unit/footprint.test.ts tests.
@@ -639,14 +639,14 @@ describe("2.4 Ghosts: no ghost from a hit on the face half, on both halves, or w
   );
 });
 
-describe("2.4 Ghosts / 2.5 Bullets: a shot over both halves counts as the half it covers more of, the left on a tie", () => {
-  // A 2 x 2 shot that covers cells of both halves covers one column of each, as many cells
-  // of the one as of the other: it counts as hitting the left half.
+describe("2.4 Ghosts / 2.5 Bullets / 3D-3 Firing: a shot over both halves counts as the half it covers more of; on a tie a Vermazer's shot counts as the face half, a Mazerat's as the left", () => {
+  // A 2 x 2 shot over the line between the halves, one column on each side, covers as much of
+  // the one as of the other. Spec 3D-3 (WP 11): the Vermazer's shot then counts as hitting the
+  // face half, so it never leaves a ghost; a Mazerat's shot still counts as hitting the left
+  // half (2.4).
   it.each(EIGHT)(
-    "going %s: a shot already over both halves counts as the left half",
+    "going %s: a Vermazer's shot already over both halves equally counts as the face half",
     (_, d) => {
-      const { face } = halves(G, d);
-      const leftIsSpear = FACE_RIGHT.some((f) => same(f, d));
       const after = step(
         arena({
           mazerats: [mazerat(G, d)],
@@ -655,31 +655,43 @@ describe("2.4 Ghosts / 2.5 Bullets: a shot over both halves counts as the half i
         NO_INPUT,
       );
       expect(after.mazerats).toEqual([]);
-      expect(after.ghosts.map(look)).toEqual(
-        leftIsSpear ? [expected(face, d, false)] : [],
-      );
+      expect(after.ghosts).toEqual([]);
       expectSpearLeavesGhost(d);
     },
   );
 
   it.each(EIGHT)(
-    "going %s: a shot that enters both halves from above or below counts as the left half",
+    "going %s: a Vermazer's shot that enters both halves equally from above counts as the face half",
+    (_, d) => {
+      const after = step(
+        arena({
+          mazerats: [mazerat(G, d)],
+          shots: [shot({ x: G.x + 1, y: G.y - 2 }, DOWN)],
+        }),
+        NO_INPUT,
+      );
+      expect(after.mazerats).toEqual([]);
+      expect(after.ghosts).toEqual([]);
+      expectSpearLeavesGhost(d);
+    },
+  );
+
+  it.each(EIGHT)(
+    "going %s: a Mazerat's shot that enters both halves from below counts as the left half",
     (_, d) => {
       const { face } = halves(G, d);
       const leftIsSpear = FACE_RIGHT.some((f) => same(f, d));
-      for (const s of [
-        { shots: [shot({ x: G.x + 1, y: G.y - 2 }, DOWN)] },
-        { mazeratShots: [shot({ x: G.x + 1, y: G.y + MAZERAT_H }, UP)] },
-      ]) {
-        const after = step(
-          arena({ mazerats: [mazerat(G, d)], ...s }),
-          NO_INPUT,
-        );
-        expect(after.mazerats).toEqual([]);
-        expect(after.ghosts.map(look)).toEqual(
-          leftIsSpear ? [expected(face, d, false)] : [],
-        );
-      }
+      const after = step(
+        arena({
+          mazerats: [mazerat(G, d)],
+          mazeratShots: [shot({ x: G.x + 1, y: G.y + MAZERAT_H }, UP)],
+        }),
+        NO_INPUT,
+      );
+      expect(after.mazerats).toEqual([]);
+      expect(after.ghosts.map(look)).toEqual(
+        leftIsSpear ? [expected(face, d, false)] : [],
+      );
       expectSpearLeavesGhost(d);
     },
   );
@@ -2017,8 +2029,9 @@ describe("2.5 Bullets: a shot hits only the first of the entities it covers", ()
   });
 
   it("a ghost that steps onto a shot is hit there on the next tick", () => {
-    // The ghost goes straight down onto the row the shot flies along; the shot, going right,
-    // is on the ghost's right column after the ghost's step, and would leave it on its move.
+    // The ghost goes straight down onto the row the shot flies along; the shot, going right
+    // 0.6 cells a tick (3D-3), shares only an edge with it until the ghost's step, which puts
+    // it onto the shot.
     const g = { x: 150, y: 148 };
     let state = arena({
       nests: [{ x: 280, y: 280 }],
@@ -2027,7 +2040,8 @@ describe("2.5 Bullets: a shot hits only the first of the entities it covers", ()
     });
     state = step(state, NO_INPUT);
     expect(where(state.ghosts[0])).toEqual({ x: 150, y: 149 });
-    expect(where(state.shots[0])).toEqual({ x: 151, y: 150 });
+    expect(state.shots[0].x).toBeCloseTo(150.6, 9);
+    expect(state.shots[0].y).toBe(150);
     state = step(state, NO_INPUT);
     expect(state.ghosts).toEqual([]);
     expect(state.shots).toEqual([]);

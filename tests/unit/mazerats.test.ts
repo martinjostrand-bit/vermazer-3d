@@ -36,8 +36,8 @@ import { playOn as step } from "../play-on";
 //
 // Spec 3D-3 and 3D-12 (WP 05): the Vermazer's position is real; every distance and direction
 // to it in 2.4 is measured from its grid position (round(x), round(y)), with `Math.round` and
-// wrap-around. It moves by forward, strafe and turn, 1/3 cell per tick, and until WP 11 fires
-// the shot of 2.5 nearest its heading. In the tests' arenas it faces right (heading 0).
+// wrap-around. It moves by forward, strafe and turn, 1/3 cell per tick, and fires along its
+// heading (3D-3, Firing). In the tests' arenas it faces right (heading 0).
 
 type Axis = -1 | 0 | 1;
 type Dir = readonly [dx: Axis, dy: Axis];
@@ -1954,13 +1954,14 @@ describe("2.4 Mazerats / 2.5 Bullets: a Mazerat's shot", () => {
     const box = createGrid(64, 64, ({ x, y }) =>
       x === 0 || y === 0 ? "wall" : "open",
     );
-    // WP 16c: they cover the same cells about 46 ticks after the Vermazer fires.
+    // They overlap about 46 to 50 ticks after the Vermazer fires: its shot moves 0.6 cells a
+    // tick (3D-3), the Mazerat's 3 steps every 5 ticks (2.5).
     let state = arena({
       maze: box,
       vermazer: { x: 30, y: 50 },
       mazeratShots: [shot({ x: 60, y: 20 }, LEFT)],
     });
-    // Turned to face up (heading 270), it fires up (3D-12, until WP 11).
+    // Turned to face up (heading 270), it fires up.
     state = step(state, { ...NO_INPUT, turn: 270, fire: true });
     expect(state.shots).toHaveLength(1);
     let both = 0;
@@ -1970,8 +1971,10 @@ describe("2.4 Mazerats / 2.5 Bullets: a Mazerat's shot", () => {
       if (state.shots.length === 1 && state.mazeratShots.length === 1) {
         both++;
         const [a, b] = [state.shots[0], state.mazeratShots[0]];
-        const size = { width: SHOT, height: SHOT };
-        if (overlaps(box, { ...a, ...size }, { ...b, ...size })) crossed = true;
+        // Spec 3D-3: their footprints share an area; no wrap-around is needed here.
+        const shared = (p: number, q: number): number =>
+          Math.min(p, q) + SHOT - Math.max(p, q);
+        if (shared(a.x, b.x) > 0 && shared(a.y, b.y) > 0) crossed = true;
       }
     }
     expect(both).toBeGreaterThan(15);

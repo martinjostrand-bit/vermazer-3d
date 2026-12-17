@@ -371,21 +371,10 @@ interface Hunt {
 // Walks to each nest in turn, along the shortest way that touches no nest, and fires at it
 // from a spot where every shot hits it, until it is destroyed. Then waits a minute. The
 // Mazerats are removed as they appear, before their first step, so none gets in the way.
-// How many of the Vermazer's shots `after` has that are not a shot of `before` moved on by one
-// cell or left where it was: the shots fired this tick. Spec 2.5 (v0.25, WP 16c): a shot steps
-// on ticks 1, 3, 5, 6, 8, 10, 11, ... after it appears, so not on every tick.
-function newShots(
-  maze: Grid,
-  before: GameState["shots"],
-  after: GameState["shots"],
-): number {
-  const flown = new Set(
-    before.flatMap((s) => [
-      key(wrap(maze, { x: s.x + s.dx, y: s.y + s.dy })) + `,${s.dx},${s.dy}`,
-      key(s) + `,${s.dx},${s.dy}`,
-    ]),
-  );
-  return after.filter((s) => !flown.has(key(s) + `,${s.dx},${s.dy}`)).length;
+// How many of the Vermazer's shots `after` has that were fired on the tick from `before`: a new
+// shot has a number above every shot fired before (WP 10).
+function newShots(before: GameState, after: GameState): number {
+  return after.shots.filter((s) => (s.number ?? 0) > before.shotsFired).length;
 }
 
 function hunt(seed: number, skill: string): Hunt {
@@ -471,7 +460,7 @@ function hunt(seed: number, skill: string): Hunt {
         turn: headingOf([spot.dx, spot.dy]) - state.vermazer.heading,
         fire: true,
       });
-      fired += newShots(maze, before.shots, state.shots);
+      fired += newShots(before, state);
       const now = state.nests.find((h) => same(h, aim));
       if (now === undefined) {
         inFlight.push(state.shots.length);

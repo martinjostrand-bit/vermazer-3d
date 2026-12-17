@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cellAt, wrap, type Grid, type Point } from "../../src/core/grid";
+import { cellAt, type Grid, type Point } from "../../src/core/grid";
 import { createRng, nextFloat, type Rng } from "../../src/core/rng";
 import {
   createGame,
@@ -9,37 +9,35 @@ import {
 } from "../../src/core/state";
 // Spec 2.7 (WP 13): these tests go on after a level is cleared; see play-on.ts.
 import { playOn as step } from "../play-on";
-import { firedDirection } from "../aim";
 
 // Spec 2.2, 2.5, 4.3, 6.2 and 9.1 WP 08b: whole games at 60 ticks/s, run headless from a seed
 // and scripted input in which keys are pressed and released at random, often for only a tick
 // or two. Every tick is checked against the test's own model of the speed rules. (WP 05 moved
 // the checks of the Vermazer's movement to tests/sim/movement.test.ts, 3D-3.)
 //
-// - Every shot in flight steps exactly one cell along its line on ticks 1, 3, 5, 6, 8, 10,
-//   11, ... after it appears (3 steps every 5 ticks, 36 cells/s; spec 2.5 v0.25, WP 16c) and
-//   stays put on the other ticks, until the position of a step is a wall or, for a diagonal
-//   shot, the straight position it tests first is (horizontal heading up, vertical heading
-//   down), which includes a corner gap (2.1, 2.5, 2.10).
+// - Spec 3D-3 (Firing, WP 11): every shot in flight moves 0.6 cells along its direction on
+//   every tick after the tick it appears (36 cells/s), one axis at a time, x first, then y. The
+//   games are at A1, where shots do not bounce: when its footprint at an axis's new place would
+//   overlap a wall, the shot disappears where it stood.
 // - A shot fires on a tick fire is held, fast (Space) is not held and at least 13 ticks have
-//   passed since the last shot, unless a wall is where it would start; then it uses no time.
-//   Spec 3D-3 and 3D-12 (WP 05): it fires along the heading after this tick's turn, and until
-//   WP 11 it is the shot of 2.5 in the one of the 8 directions nearest the heading, just
-//   outside the Vermazer's footprint at its grid position (2.10), after this tick's move.
+//   passed since the last shot, unless its start overlaps a wall; then it uses no time. It
+//   fires along the heading after this tick's turn and move (3D-3), its centre t (cos, sin) on
+//   from the Vermazer's centre, t = 3 / max(|cos|, |sin|).
+//
+// The shots are told apart by their numbers (WP 10): a shot fired on a tick has a number above
+// the state's `shotsFired` before it. Positions are real, so they are compared to within EPS,
+// and a move that comes within EPS of a wall may go either way.
 
 type Axis = -1 | 0 | 1;
+type Shot = GameState["shots"][number];
 
-const VERMAZER = 4; // the Vermazer's footprint is VERMAZER x VERMAZER cells (2.10)
 const SHOT = 2; // a shot's footprint is SHOT x SHOT cells (2.10)
+const SPEED = 0.6; // cells per tick (3D-3)
+const EPS = 1e-9;
 const FIRE_TICKS = 13;
 const SEEDS = Array.from({ length: 20 }, (_, i) => i * 7919 + 5);
 const TICKS = 60 * 60; // one minute at 60 ticks/s (4.3)
 const AXES: Axis[] = [-1, 0, 1];
-
-// Spec 2.5 (v0.25): whether a shot steps on the t-th tick after the tick it appeared on.
-function stepsOn(t: number): boolean {
-  return t > 0 && [0, 1, 3].includes(t % 5);
-}
 
 // Draws whole numbers in [0, n) from the seeded PRNG, so a script is the same on every run.
 function drawer(seed: number): (n: number) => number {
@@ -51,55 +49,69 @@ function drawer(seed: number): (n: number) => number {
   };
 }
 
-function fits(maze: Grid, p: Point, size: number): boolean {
-  for (let dy = 0; dy < size; dy++) {
-    for (let dx = 0; dx < size; dx++) {
-      if (cellAt(maze, { x: p.x + dx, y: p.y + dy }) !== "open") return false;
+function mod(n: number, size: number): number {
+  return ((n % size) + size) % size;
+}
+
+// The signed distance from a to b along an axis that wraps after `size`, the short way round.
+function delta(a: number, b: number, size: number): number {
+  const d = mod(b - a, size);
+  return d > size / 2 ? d - size : d;
+}
+
+function near(maze: Grid, a: Point, b: Point): boolean {
+  return (
+    Math.abs(delta(a.x, b.x, maze.width)) < EPS &&
+    Math.abs(delta(a.y, b.y, maze.height)) < EPS
+  );
+}
+
+// How far a shot's footprint at p reaches into the walls, with wrap-around: above 0 when it
+// overlaps a wall cell (by the smaller of its two overlaps with it), 0 or below when clear.
+function wallDepth(maze: Grid, p: Point): number {
+  let depth = -1;
+  for (let cy = Math.floor(p.y) - 1; cy <= Math.ceil(p.y + SHOT); cy++) {
+    for (let cx = Math.floor(p.x) - 1; cx <= Math.ceil(p.x + SHOT); cx++) {
+      if (cellAt(maze, { x: cx, y: cy }) !== "wall") continue;
+      const ox = Math.min(p.x + SHOT, cx + 1) - Math.max(p.x, cx);
+      const oy = Math.min(p.y + SHOT, cy + 1) - Math.max(p.y, cy);
+      depth = Math.max(depth, Math.min(ox, oy));
     }
   }
-  return true;
+  return depth;
 }
 
-function same(a: Point, b: Point): boolean {
-  return a.x === b.x && a.y === b.y;
+function rad(degrees: number): number {
+  return (degrees * Math.PI) / 180;
 }
 
-// Spec 3D-3: the Vermazer's grid position, (round(x), round(y)) with wrap-around.
-function gridAt(state: GameState): Point {
-  return wrap(state.maze, {
-    x: Math.round(state.vermazer.x),
-    y: Math.round(state.vermazer.y),
-  });
+// Spec 3D-3: where a shot fired along `heading` by the Vermazer at v starts, not wrapped.
+function startOf(v: Point, heading: number): Point {
+  const c = Math.cos(rad(heading));
+  const s = Math.sin(rad(heading));
+  const t = 3 / Math.max(Math.abs(c), Math.abs(s));
+  return { x: v.x + 2 + t * c - 1, y: v.y + 2 + t * s - 1 };
 }
 
-// Spec 2.10: where a Vermazer's shot appears, wrapped into the grid.
-function spawnFor(maze: Grid, vermazer: Point, dx: number, dy: number): Point {
-  return wrap(maze, {
-    x:
-      dx < 0
-        ? vermazer.x - SHOT
-        : dx > 0
-          ? vermazer.x + VERMAZER
-          : vermazer.x + 1,
-    y:
-      dy < 0
-        ? vermazer.y - SHOT
-        : dy > 0
-          ? vermazer.y + VERMAZER
-          : vermazer.y + 1,
-  });
-}
+type Flight =
+  | { readonly kind: "moves"; readonly to: Point }
+  | { readonly kind: "stops"; readonly onY: boolean }
+  | { readonly kind: "either" };
 
-// Spec 2.1, 2.5 and 2.10: whether a shot at `p` flying (dx, dy) is stopped at its next step:
-// by a wall, or for a diagonal shot by a wall at the straight position it tests first
-// (horizontal heading up, vertical heading down), which includes a corner gap.
-function shotBlocked(maze: Grid, p: Point, dx: number, dy: number): boolean {
-  const next = { x: p.x + dx, y: p.y + dy };
-  const first = dy < 0 ? { x: next.x, y: p.y } : { x: p.x, y: next.y };
-  return (
-    !fits(maze, next, SHOT) ||
-    (dx !== 0 && dy !== 0 && !fits(maze, first, SHOT))
-  );
+// Spec 3D-3: one tick of a shot at p going (dx, dy) with no bounces, walls only.
+function fly(maze: Grid, p: Point, dx: number, dy: number): Flight {
+  let at = p;
+  for (const axis of ["x", "y"] as const) {
+    const next =
+      axis === "x"
+        ? { x: at.x + SPEED * dx, y: at.y }
+        : { x: at.x, y: at.y + SPEED * dy };
+    const depth = wallDepth(maze, next);
+    if (Math.abs(depth) < EPS) return { kind: "either" };
+    if (depth > 0) return { kind: "stops", onY: axis === "y" };
+    at = next;
+  }
+  return { kind: "moves", to: at };
 }
 
 // Plays `ticks` ticks, holding new keys every 1 to `hold` ticks: forward and strafe any of -1,
@@ -138,105 +150,84 @@ function play(
   return state;
 }
 
-describe("2.5 Bullets: shot speed and fire rate over whole games (2.2, 4.3)", () => {
+describe("2.5 Bullets / 3D-3 Firing: shot speed and fire rate over whole games (2.2, 4.3)", () => {
   it.each(SEEDS)(
     "in a generated maze, moving and firing at random (seed %d)",
     (seed) => {
-      // Without nests or Mazerats (WP 09), so that only walls stop the shots.
+      // At A1, without nests or Mazerats (WP 09), so that only walls stop the shots.
       const game: GameState = { ...createGame(seed), nests: [], mazerats: [] };
       const maze = game.maze;
       const problems: string[] = [];
       let lastShot: number | undefined;
       let fired = 0;
+      let moved = 0;
       let stopped = 0;
+      let stoppedOnY = 0;
       let refusedForSpace = 0;
       let refusedForWait = 0;
-      let stayed = 0;
-      // The ticks since each shot in flight appeared, by its place and direction.
-      let ages = new Map<string, number[]>();
 
       play(game, seed, TICKS, 20, (before, after, input, tick) => {
-        // Every shot in flight steps one cell along its line when the 2.5 cycle says, or stops
-        // at a wall then; on the other ticks it stays where it is.
-        const left = new Map<string, number>();
-        const key = (s: { x: number; y: number; dx: number; dy: number }) =>
-          `${s.x},${s.y},${s.dx},${s.dy}`;
-        const aged = new Map<string, number[]>();
-        const age = (k: string, n: number) =>
-          aged.set(k, [...(aged.get(k) ?? []), n]);
-        for (const s of after.shots)
-          left.set(key(s), (left.get(key(s)) ?? 0) + 1);
+        const what = (s: Shot): string =>
+          `tick ${tick}: shot ${s.number} at ${s.x},${s.y} going ${s.dx},${s.dy}`;
+        // Every shot in flight moves 0.6 cells along its direction, or stops at a wall.
         for (const s of before.shots) {
-          const was = ages.get(key(s))?.shift();
-          if (was === undefined) {
-            problems.push(`tick ${tick}: lost track of the shot at ${key(s)}`);
-            continue;
-          }
-          const now = was + 1;
-          if (stepsOn(now) && shotBlocked(maze, s, s.dx, s.dy)) {
+          const now = after.shots.filter((a) => a.number === s.number);
+          if (now.length > 1) problems.push(`${what(s)}: more than one`);
+          const flight = fly(maze, s, s.dx, s.dy);
+          if (flight.kind === "either") continue;
+          if (flight.kind === "stops") {
             stopped++;
+            if (flight.onY) stoppedOnY++;
+            if (now.length > 0) problems.push(`${what(s)}: not stopped`);
             continue;
           }
-          const next = stepsOn(now)
-            ? {
-                ...wrap(maze, { x: s.x + s.dx, y: s.y + s.dy }),
-                dx: s.dx,
-                dy: s.dy,
-              }
-            : { x: s.x, y: s.y, dx: s.dx, dy: s.dy };
-          if (!stepsOn(now)) stayed++;
-          const count = left.get(key(next)) ?? 0;
-          if (count === 0) {
-            problems.push(
-              `tick ${tick}: the shot at ${s.x},${s.y} going ${s.dx},${s.dy}, ${now} ticks after it appeared, did not ${stepsOn(now) ? "step one cell on" : "stay put"}`,
-            );
-          } else {
-            left.set(key(next), count - 1);
-            age(key(next), now);
+          moved++;
+          if (now.length === 0) problems.push(`${what(s)}: stopped`);
+          else if (!near(maze, now[0], flight.to)) {
+            problems.push(`${what(s)}: went to ${now[0].x},${now[0].y}`);
+          } else if (now[0].dx !== s.dx || now[0].dy !== s.dy) {
+            problems.push(`${what(s)}: turned`);
           }
         }
 
-        // What is left is new: at most one shot, fired by the rules.
-        const added = after.shots.filter((s) => {
-          const count = left.get(key(s)) ?? 0;
-          if (count === 0) return false;
-          left.set(key(s), count - 1);
-          return true;
-        });
+        // The new shots: at most one, fired by the rules.
+        const added = after.shots.filter(
+          (s) => (s.number ?? 0) > before.shotsFired,
+        );
         const held = input.fire;
         const due = lastShot === undefined || tick - lastShot >= FIRE_TICKS;
-        const [fireX, fireY] = firedDirection(after.vermazer.heading);
-        const spawns = [spawnFor(maze, gridAt(after), fireX, fireY)];
+        const heading = after.vermazer.heading;
+        const start = startOf(after.vermazer, heading);
+        const startDepth = wallDepth(maze, start);
         if (added.length > 1) {
           problems.push(`tick ${tick}: ${added.length} new shots`);
         }
         for (const s of added) {
-          const what = `tick ${tick}: a new shot at ${s.x},${s.y} going ${s.dx},${s.dy}`;
-          if (!held) problems.push(`${what} with fire not held`);
-          else if (input.fast) problems.push(`${what} with fast held`);
+          if (!held) problems.push(`${what(s)}: fire not held`);
+          else if (input.fast) problems.push(`${what(s)}: fast held`);
           else if (!due) {
             problems.push(
-              `${what} only ${tick - (lastShot ?? 0)} ticks after the last`,
+              `${what(s)}: only ${tick - (lastShot ?? 0)} ticks after the last`,
             );
-          } else if (s.dx !== fireX || s.dy !== fireY) {
-            problems.push(
-              `${what}, the heading ${after.vermazer.heading} gives ${fireX},${fireY}`,
-            );
-          } else if (!spawns.some((p) => same(p, s))) {
-            problems.push(`${what}, not just outside the Vermazer`);
+          } else if (
+            Math.abs(s.dx - Math.cos(rad(heading))) > EPS ||
+            Math.abs(s.dy - Math.sin(rad(heading))) > EPS
+          ) {
+            problems.push(`${what(s)}: not along the heading ${heading}`);
+          } else if (!near(maze, s, start)) {
+            problems.push(`${what(s)}: not where a shot starts`);
+          } else if (startDepth > EPS) {
+            problems.push(`${what(s)}: its start overlaps a wall`);
           }
         }
-        for (const s of added) age(key(s), 0);
-        ages = aged;
         if (added.length > 0) {
           lastShot = tick;
           fired++;
         } else if (held && !input.fast && due) {
-          // Not fired: only right if a wall is where the shot would start.
-          const room = spawns.map((p) => fits(maze, p, SHOT));
-          if (room.every(Boolean)) {
+          // Not fired: only right if its start overlaps a wall.
+          if (startDepth < -EPS) {
             problems.push(
-              `tick ${tick}: no shot fired going ${fireX},${fireY}, ${lastShot === undefined ? "none before" : `${tick - lastShot} ticks after the last`}`,
+              `tick ${tick}: no shot fired along ${heading}, ${lastShot === undefined ? "none before" : `${tick - lastShot} ticks after the last`}`,
             );
           }
         } else if (held && input.fast && due) {
@@ -247,11 +238,12 @@ describe("2.5 Bullets: shot speed and fire rate over whole games (2.2, 4.3)", ()
       });
 
       expect(problems.slice(0, 20)).toEqual([]);
-      // Guards: plenty of shots, stopped by walls, held back by Space and by the wait, and
-      // staying put between steps.
+      // Guards: plenty of shots, flying and stopped by walls on either axis, and held back by
+      // Space and by the wait.
       expect(fired).toBeGreaterThan(50);
-      expect(stopped).toBeGreaterThan(50);
-      expect(stayed).toBeGreaterThan(50);
+      expect(moved).toBeGreaterThan(1000);
+      expect(stopped).toBeGreaterThan(30);
+      expect(stoppedOnY).toBeGreaterThan(5);
       expect(refusedForSpace).toBeGreaterThan(20);
       expect(refusedForWait).toBeGreaterThan(500);
     },
