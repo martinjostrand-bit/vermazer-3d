@@ -18,7 +18,11 @@ import { expect, test, type Page } from "@playwright/test";
 //
 // Whether the Vermazer turned is seen in the drawn view: the canvas's screenshot, with every
 // element but the canvases hidden, so that only the game's drawing is compared. With no input
-// and no figures (the interim walk, 3D-12), the view does not change from frame to frame.
+// and no figures in sight, the view does not change from frame to frame. Games have nests and
+// Mazerats from WP 12 on (3D-12), so the tests play seed 19 at A1: there, with the Vermazer
+// where it starts, no nest, Mazerat, ghost or shot comes within 66 cells of it in the first two
+// minutes, and nothing beyond 60 cells is drawn (3D-6, fog). 6.3 rule 2, WP 12: the tests played
+// seed 4242, which the interim walk (3D-12, until WP 12) kept empty.
 
 const SENSITIVITY_KEY = "vermazer-3d.sensitivity";
 
@@ -85,7 +89,7 @@ async function startGame(page: Page): Promise<void> {
 async function open(
   page: Page,
   grant: boolean,
-  path = "/?seed=4242",
+  path = "/?seed=19",
 ): Promise<string[]> {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
