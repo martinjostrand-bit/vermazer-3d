@@ -1,6 +1,14 @@
 import * as THREE from "three";
-import type { Grid } from "../core/grid";
-import { verticalFov, wallsNear, type CameraView } from "./view";
+import type { Grid, Point } from "../core/grid";
+import type { GameState } from "../core/state";
+import {
+  ghostModel,
+  mazeratModel,
+  mazeratShotModel,
+  nestModel,
+  vermazerShotModel,
+} from "./models";
+import { figuresView, verticalFov, wallsNear, type CameraView } from "./view";
 
 // Spec 3D-6: the palette's colours for the world.
 const BACKGROUND = 0x05070d;
@@ -15,6 +23,13 @@ const FOG_FAR = 60;
 
 // The most wall cells `wallsNear` can list: a square 121 cells wide.
 const MOST_WALLS = 121 * 121;
+
+// Figures whose footprint's top-left corner is farther than this from the camera on an axis are
+// not drawn: they are hidden by the fog (3D-6), even the largest, 4 cells wide.
+const FIGURE_REACH = FOG_FAR + 4;
+
+// Spec 3D-6: the nest's core flashes, shown and hidden for this many ms in turn.
+const FLASH_MS = 200;
 
 // The floor is one plane, large enough to reach 60 cells past every edge of the maze.
 const FLOOR_SIZE = 1000;
@@ -48,12 +63,21 @@ THREE.ShaderChunk.fog_fragment = `
   gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, fogFactor);
 #endif`;
 
-// Spec 3D-6 and 3D-11: draws the maze in first person with Three.js on WebGL, on `canvas`.
-// Map cells (x, y) are world (x, z), with y up, so the map seen from above is not mirrored.
-// Returns the function that draws a frame.
+// A game's frame: its figures as drawn `alpha` of a tick after the tick that made `current`,
+// `previous` being the state one tick before it (3D-6, Motion), at frame time `ms`.
+export interface GameFrame {
+  readonly previous: GameState;
+  readonly current: GameState;
+  readonly alpha: number;
+  readonly ms: number;
+}
+
+// Spec 3D-6 and 3D-11: draws the maze in first person with Three.js on WebGL, on `canvas`, and
+// a game's figures when given one. Map cells (x, y) are world (x, z), with y up, so the map seen
+// from above is not mirrored. Returns the function that draws a frame.
 export function createRenderer(
   canvas: HTMLCanvasElement,
-): (maze: Grid, view: CameraView) => void {
+): (maze: Grid, view: CameraView, game?: GameFrame) => void {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
   renderer.setPixelRatio(window.devicePixelRatio);
   const camera = new THREE.PerspectiveCamera(90, 1, 0.1, FOG_FAR + 10);
@@ -123,7 +147,82 @@ export function createRenderer(
     );
   }
 
-  return (maze, view) => {
+  // The figures' models, kept by kind and used again from frame to frame; those not used in a
+  // frame are hidden.
+  const models = new Map<string, THREE.Object3D[]>();
+  function placeFigures(maze: Grid, view: CameraView, game?: GameFrame): void {
+    for (const list of models.values()) {
+      for (const model of list) model.visible = false;
+    }
+    if (game === undefined) return;
+    const used = new Map<string, number>();
+    // The model of kind `kind`, made by `make` if none is free, with its footprint's top-left
+    // corner at `at` in the copy of the maze nearest the camera (3D-6, Wrap-around).
+    const place = (
+      kind: string,
+      make: () => THREE.Object3D,
+      at: Point,
+    ): THREE.Object3D | undefined => {
+      const x = at.x + maze.width * Math.round((view.x - at.x) / maze.width);
+      const z = at.y + maze.height * Math.round((view.y - at.y) / maze.height);
+      if (
+        Math.abs(x - view.x) > FIGURE_REACH ||
+        Math.abs(z - view.y) > FIGURE_REACH
+      ) {
+        return undefined;
+      }
+      const list = models.get(kind) ?? [];
+      models.set(kind, list);
+      const n = used.get(kind) ?? 0;
+      used.set(kind, n + 1);
+      if (n === list.length) {
+        list.push(make());
+        scene.add(list[n]);
+      }
+      list[n].position.set(x, 0, z);
+      list[n].visible = true;
+      return list[n];
+    };
+    const { previous, current, alpha, ms } = game;
+    const drawn = figuresView(previous, current, alpha);
+    const lit = Math.floor(ms / FLASH_MS) % 2 === 0;
+    for (const { x, y, hits } of current.nests) {
+      const stage = Math.floor(hits / 5);
+      const nest = place(`nest ${stage}`, () => nestModel(hits), { x, y });
+      const core = nest?.getObjectByName("core");
+      if (core) core.visible = lit;
+    }
+    current.mazerats.forEach(({ dx, dy }, i) => {
+      place(
+        `mazerat ${dx} ${dy}`,
+        () => mazeratModel(dx, dy),
+        drawn.mazerats[i],
+      );
+    });
+    current.ghosts.forEach(({ dx, dy }, i) => {
+      place(`ghost ${dx} ${dy}`, () => ghostModel(dx, dy), drawn.ghosts[i]);
+    });
+    current.mazeratShots.forEach(({ dx, dy }, i) => {
+      place(
+        `mazerat shot ${dx} ${dy}`,
+        () => mazeratShotModel(dx, dy),
+        drawn.mazeratShots[i],
+      );
+    });
+    // The star is upright, and turned to face the camera, so that it is never seen edge on.
+    const facing = Math.PI / 2 - (view.heading * Math.PI) / 180;
+    current.shots.forEach(({ number = 1 }, i) => {
+      const shape = number % 2;
+      const shot = place(
+        `shot ${shape}`,
+        () => vermazerShotModel(number),
+        drawn.shots[i],
+      );
+      if (shot && shape === 1) shot.children[0].rotation.y = facing;
+    });
+  }
+
+  return (maze, view, game) => {
     const width = canvas.clientWidth;
     const height = canvas.clientHeight;
     const size = renderer.getSize(new THREE.Vector2());
@@ -134,6 +233,7 @@ export function createRenderer(
       camera.updateProjectionMatrix();
     }
     placeWalls(maze, view);
+    placeFigures(maze, view, game);
     const heading = (view.heading * Math.PI) / 180;
     camera.position.set(view.x, view.height, view.y);
     camera.lookAt(

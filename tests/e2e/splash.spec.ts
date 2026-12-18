@@ -15,8 +15,12 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 // nothing, as Firefox and Safari do. With the lock refused the game plays without it (3D-4).
 //
 // Whether a game runs is seen in the drawn view: the canvas's screenshot, with every element
-// but the canvases hidden. The splash's drift moves all the time; a game in the interim walk
-// (3D-12, until WP 12) has no figures, so its view does not change without input.
+// but the canvases hidden. The splash's drift moves all the time; a game's view does not change
+// without input while no figure is in sight. Games have nests and Mazerats from WP 12 on (3D-12),
+// so the tests play seed 19: at A1, with the Vermazer where it starts or backed up against the
+// wall behind it, no nest, Mazerat, ghost or shot comes within 66 cells of it in the first minute,
+// and nothing beyond 60 cells is drawn (3D-6, fog). 6.3 rule 2, WP 12: the tests played seed 1,
+// which the interim walk (3D-12, until WP 12) kept empty.
 
 const { version } = JSON.parse(readFileSync("package.json", "utf8")) as {
   version: string;
@@ -65,7 +69,7 @@ interface Opened {
 }
 
 // Opens the page on the splash with the lock refused, and collects its errors.
-async function open(page: Page, path = "/?seed=1"): Promise<Opened> {
+async function open(page: Page, path = "/?seed=19"): Promise<Opened> {
   const errors: string[] = [];
   let requests = 0;
   page.on("pageerror", (error) => errors.push(error.message));
@@ -553,19 +557,19 @@ test.describe("3D-5 Splash screen: Enter, click and Space start a game", () => {
   });
 });
 
-// Spec 3D-5, 2.6 and 2.2: which skill level a game is played at, seen in the walk (3D-12) of
-// seed 1. Its Vermazer starts facing south, with the wall north of it 3 cells away. Backing
-// into that wall with S for half a second: at A1 it stops flush against it and stays there; at
-// Z9, with deadly walls and 2 lives, it dies touching the wall within a quarter of a second and
-// respawns 2 s later in a block far away, where it stands still with a life left, so the game
-// goes on (it is not over) and its view is far from A1's. The view is taken 4 s after the start,
-// well after that respawn.
+// Spec 3D-5, 2.6 and 2.2: which skill level a game is played at, seen in the game of seed 19.
+// Its Vermazer starts facing east, with the wall west of it 5 cells away. Backing into that wall
+// with S for half a second: at A1 it stops flush against it and stays there, with no figure in
+// sight, so its view is steady; at Z9, with deadly walls, it dies touching the wall within a
+// third of a second and respawns 2 s later in a block far away, so its view 4 s after the start
+// is far from A1's. At Z9 the view is taken 4 s after the start without waiting for it to be
+// steady, as Mazerats may be in sight there (6.3 rule 2, WP 12: games have nests and Mazerats).
 async function viewAfterBackingUp(
   page: Page,
   skill: string,
   key: "Enter" | " ",
 ): Promise<Buffer> {
-  await page.goto("/?seed=1");
+  await page.goto("/?seed=19");
   await expect(prompt(page)).toBeVisible();
   for (const typed of skill.toLowerCase()) await page.keyboard.press(typed);
   await expectSkill(page, skill);
@@ -575,7 +579,8 @@ async function viewAfterBackingUp(
   await page.waitForTimeout(500);
   await page.keyboard.up("s");
   await page.waitForTimeout(3200);
-  const view = await steadyView(page);
+  const view =
+    skill === "A1" || key === " " ? await steadyView(page) : await shot(page);
   await expect(prompt(page)).toBeHidden();
   return view;
 }
@@ -603,9 +608,9 @@ test.describe("3D-5 Splash screen: the game's skill level", () => {
 });
 
 // Spec 3D-12 (until WP 17, a game that is over returns to the splash), 2.2 and 3D-5. At Z9 the
-// walk of seed 1, backing into walls with S held, loses its first life about 0.15 s after the
-// start and its second and last about 2.4 s after it, and is over at the end of the 120th tick
-// after that, about 4.4 s after the start (tests/unit/page.test.ts). The page's game time never
+// game of seed 19, backing into walls with S held from 0.3 s after the start, loses its first
+// life about 0.6 s after the start and its second and last about 3.6 s after it, and is over at
+// the end of the 120th tick after that, about 5.6 s after the start. The page's game time never
 // runs ahead of the time since the start, so 3 s after the start the game is not yet over.
 test.describe("3D-12 Interim behaviour: a game that is over returns to the splash (2.2)", () => {
   test("a lost game at Z9 returns to the splash with its prompt, and Enter starts again", async ({

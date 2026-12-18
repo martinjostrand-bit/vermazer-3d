@@ -2,17 +2,22 @@ import { describe, expect, it } from "vitest";
 import { cellAt, type Grid } from "../../src/core/grid";
 import { TICK_MS } from "../../src/core/loop";
 import { createRng, nextFloat, type Rng } from "../../src/core/rng";
-import type { GameState, InputState } from "../../src/core/state";
-import { advanceWalk, newWalk } from "../../src/page";
+import {
+  createGame,
+  type GameState,
+  type InputState,
+} from "../../src/core/state";
+import { advanceGame } from "../../src/page";
 import { cameraView } from "../../src/render/view";
 
-// Spec 3D-12 (Interim behaviour, until WP 12), 3D-11 (6.2 invariants), 3D-6 (Camera) and 4.3:
-// the page's interim walk, run headless as the page runs it, frame by frame through
-// `advanceWalk` from `newWalk(seed)` (see tests/unit/page.test.ts for both), with scripted
-// input and frames of uneven length. On every frame:
+// Spec 3D-11 (6.2 invariants), 3D-12 (Interim behaviour ends with WP 12), 3D-6 (Camera) and
+// 4.3: the page's game, with its nests and Mazerats, run headless as the page runs it, frame by
+// frame through `advanceGame` (see tests/unit/page.test.ts) from the core's new game, with
+// scripted input and frames of uneven length. The Vermazer is given lives enough to play on for
+// the whole run. On every frame:
 //
-// - the walk never ends: it is never over, and every whole tick of frame time runs a tick;
-// - no nest, Mazerat or ghost ever appears;
+// - every whole tick of frame time runs a tick, until the game is won or over; after that no
+//   tick runs and the state stays as it was;
 // - the 3D-11 invariants: the Vermazer's exact footprint (4 x 4 cells from its real top-left
 //   corner) never overlaps a wall cell, sharing only an edge being no overlap; its heading
 //   stays in [0, 360); its position and grid position stay within the maze;
@@ -20,7 +25,11 @@ import { cameraView } from "../../src/render/view";
 //   above the floor and within one tick's move of the Vermazer's centre after the tick, the
 //   short way round, at any fraction of a tick: it never swings the long way across the maze.
 //
-// The same seed and input give the same walk (4.3).
+// The game has nests from its start and Mazerats once they spawn, so the level is not an empty
+// one that never ends (3D-12, until WP 12). The same seed and input give the same game (4.3).
+//
+// 6.3 rule 2, WP 12: this was the simulation of the interim walk (`newWalk`, `advanceWalk`),
+// whose empty level never ended and in which no nest or Mazerat appeared.
 
 const W = 256;
 const H = 240;
@@ -84,11 +93,17 @@ function frameLength(draw: (n: number) => number): number {
   return draw(20) === 0 ? 100 : (draw(1000) / 1000) * 2.2 * TICK_MS;
 }
 
-function walk(seed: number): { final: GameState; problems: string[] } {
+function play(seed: number): {
+  final: GameState;
+  problems: string[];
+  mazerats: number;
+} {
   const draw = drawer(seed);
   const next = script(draw);
   const problems: string[] = [];
-  let state = newWalk(seed);
+  let state: GameState = { ...createGame(seed), lives: 1000 };
+  if (state.nests.length === 0) problems.push(`seed ${seed}: no nests`);
+  let mazerats = 0;
   let carriedMs = 0;
   for (let frame = 0; frame < FRAMES && problems.length < 10; frame++) {
     const before = state;
@@ -97,7 +112,7 @@ function walk(seed: number): { final: GameState; problems: string[] } {
     let expectedTicks = 0;
     for (let t = carriedMs + elapsed; t >= TICK_MS; t -= TICK_MS)
       expectedTicks++;
-    const result = advanceWalk(before, next(), carriedMs, elapsed);
+    const result = advanceGame(before, next(), carriedMs, elapsed);
     state = result.state;
     carriedMs = result.carriedMs;
     const at = `seed ${seed}, frame ${frame}, tick ${state.ticks}`;
@@ -105,13 +120,19 @@ function walk(seed: number): { final: GameState; problems: string[] } {
     if (!(carriedMs >= 0 && carriedMs < TICK_MS)) {
       problems.push(`${at}: carried ${carriedMs} ms`);
     }
-    if (ran !== expectedTicks) {
+    const ended = before.cleared || before.gameOver;
+    if (ended) {
+      if (ran !== 0) problems.push(`${at}: a tick ran after the game ended`);
+      continue;
+    }
+    const endsNow = state.cleared || state.gameOver;
+    if (endsNow ? ran > expectedTicks || ran < 1 : ran !== expectedTicks) {
       problems.push(`${at}: ran ${ran} ticks, expected ${expectedTicks}`);
     }
-    if (state.gameOver) problems.push(`${at}: the walk is over`);
-    if (state.nests.length + state.mazerats.length + state.ghosts.length > 0) {
-      problems.push(`${at}: a nest or enemy appeared`);
+    if (ran > 0 && result.previous?.ticks !== state.ticks - 1) {
+      problems.push(`${at}: the state before is not one tick before`);
     }
+    mazerats = Math.max(mazerats, state.mazerats.length);
     const { x, y, heading } = state.vermazer;
     if (!(x >= 0 && x < W && y >= 0 && y < H)) {
       problems.push(`${at}: position (${x}, ${y}) outside the maze`);
@@ -141,27 +162,29 @@ function walk(seed: number): { final: GameState; problems: string[] } {
       }
     }
   }
-  return { final: state, problems };
+  return { final: state, problems, mazerats };
 }
 
-describe("3D-12 Interim walk: runs on, within the 3D-11 invariants", () => {
+describe("3D-11 Invariants (6.2) in the page's game, with nests and Mazerats", () => {
   it.each(SEEDS)(
-    "seed %s: a minute of frames keeps ticking, empty, with the Vermazer clear of walls",
+    "seed %s: a minute of frames keeps ticking until the game ends, with the Vermazer clear of walls",
     (seed) => {
-      const { final, problems } = walk(seed);
+      const { final, problems, mazerats } = play(seed);
       expect(problems).toEqual([]);
       expect(final.ticks).toBeGreaterThan(FRAMES / 2);
+      // Guard: the nests spawned Mazerats (3D-12: games start with nests and Mazerats).
+      expect(mazerats).toBeGreaterThan(0);
     },
     SLOW,
   );
 });
 
-describe("4.3 Determinism of the interim walk", () => {
+describe("4.3 Determinism of the page's game", () => {
   it(
-    "plays the same walk from the same seed and input",
+    "plays the same game from the same seed and input",
     () => {
-      const first = walk(SEEDS[0]).final;
-      const second = walk(SEEDS[0]).final;
+      const first = play(SEEDS[0]).final;
+      const second = play(SEEDS[0]).final;
       expect(second).toEqual(first);
     },
     SLOW,

@@ -1,7 +1,7 @@
 import { cellAt, wrap, type Grid, type Point } from "../core/grid";
 import { openSides, roomOf } from "../core/guide";
 import { BLOCK_H, BLOCK_W, WALL_X, WALL_Y } from "../core/maze";
-import { startHeading, type GameState } from "../core/state";
+import { startHeading, type GameState, type Slide } from "../core/state";
 
 // Spec 3D-6: the camera is 2 cells above the floor, with a horizontal field of view of 90
 // degrees, and everything within 60 cells of it is drawn.
@@ -46,6 +46,46 @@ export function cameraView(
     y: from.y + HALF + alpha * shortest(from.y, now.y, height),
     height: CAMERA_HEIGHT,
     heading: now.heading + pendingTurn,
+  };
+}
+
+// Spec 3D-6, Motion: where the figures are drawn `alpha` of a tick after the tick that made
+// `current`, `previous` being the state one tick before it: the top-left corners of their
+// footprints, one for each Mazerat, ghost, Mazerat's shot and Vermazer's shot of `current`, in
+// its order. Those on the grid slide evenly from the cell of their last step to their cell,
+// arriving when their next step is due (3, Motion); the Vermazer's shots are interpolated from
+// their places in `previous`, matched by number. Both go the short way across a maze edge; a
+// figure with no slide, or a shot new in `current`, is drawn where it is.
+export function figuresView(
+  previous: GameState,
+  current: GameState,
+  alpha: number,
+): {
+  mazerats: Point[];
+  ghosts: Point[];
+  mazeratShots: Point[];
+  shots: Point[];
+} {
+  const { width, height } = current.maze;
+  const between = (from: Point, to: Point, f: number): Point => ({
+    x: from.x + f * shortest(from.x, to.x, width),
+    y: from.y + f * shortest(from.y, to.y, height),
+  });
+  const sliding = (at: Point, slide: Slide | undefined): Point =>
+    slide === undefined
+      ? { x: at.x, y: at.y }
+      : between(slide.from, at, (slide.age + alpha) / slide.ticks);
+  const { motion } = current;
+  return {
+    mazerats: current.mazerats.map((m, i) => sliding(m, motion.mazerats[i])),
+    ghosts: current.ghosts.map((g, i) => sliding(g, motion.ghosts[i])),
+    mazeratShots: current.mazeratShots.map((s, i) =>
+      sliding(s, motion.mazeratShots[i]),
+    ),
+    shots: current.shots.map((shot) => {
+      const before = previous.shots.find((s) => s.number === shot.number);
+      return between(before ?? shot, shot, alpha);
+    }),
   };
 }
 
