@@ -1,10 +1,5 @@
 import { TICK_MS } from "./core/loop";
-import {
-  createGame,
-  step,
-  type GameState,
-  type InputState,
-} from "./core/state";
+import { step, type GameState, type InputState } from "./core/state";
 
 // Spec 4.3: `?seed=N`, a whole number from 0 to 2^32 - 1.
 const MAX_SEED = 2 ** 32 - 1;
@@ -20,21 +15,13 @@ export function pageOptions(
   return { seed: seed <= MAX_SEED ? seed : randomSeed };
 }
 
-// Spec 3D-5 and 3D-12, interim behaviour: the page's new game for `seed` at `skill` (A1 if not
-// given), which until WP 12 is a walk through the maze with no nests, so no Mazerats are spawned.
-export function newWalk(seed: number, skill?: string): GameState {
-  return { ...createGame(seed, skill), nests: [] };
-}
-
-// Spec 4.3: the accumulator loop of `advance` (core/loop.ts) for the interim walk, which passes
-// the state to each step with `cleared` set to false, so the empty level never ends (3D-12,
-// until WP 12). As the core counts the empty level as cleared, the walk sets `gameOver` itself,
-// as 2.2 does: at the end of the 120th tick after the death that left no lives, the tick
-// stepped from a state with no lives and one tick of its wait left. `previous` is the state one
-// tick before `state`, for the camera (3D-6), or undefined when no tick ran. `input` is every
-// tick's input, or a function called once per tick, in order, for that tick's input, so that
-// the page's mouse turn goes to the next tick only (3D-4).
-export function advanceWalk(
+// Spec 4.3: the accumulator loop of `advance` (core/loop.ts) for the page's game: one step for
+// every whole tick in the time carried over plus the frame's, with the rest carried over, and no
+// tick once the game is won or over (2.2, 2.7). `previous` is the state one tick before `state`,
+// for the camera and the figures (3D-6), or undefined when no tick ran. `input` is every tick's
+// input, or a function called once for each tick that runs, in order, for that tick's input, so
+// that the page's mouse turn goes to the next tick only (3D-4).
+export function advanceGame(
   state: GameState,
   input: InputState | (() => InputState),
   carriedMs: number,
@@ -44,13 +31,10 @@ export function advanceWalk(
   let previous: GameState | undefined;
   let time = carriedMs + elapsedMs;
   while (time >= TICK_MS) {
-    previous = current;
-    const over = current.lives === 0 && current.respawn === 1;
-    current = step(
-      { ...current, cleared: false },
-      typeof input === "function" ? input() : input,
-    );
-    if (over) current = { ...current, gameOver: true };
+    if (!current.cleared && !current.gameOver) {
+      previous = current;
+      current = step(current, typeof input === "function" ? input() : input);
+    }
     time -= TICK_MS;
   }
   return { state: current, previous, carriedMs: time };

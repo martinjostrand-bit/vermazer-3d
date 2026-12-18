@@ -2,7 +2,7 @@
 
 Vermazer 3D is a first-person browser maze shooter: the rules of [Vermaze 82](https://github.com/martinjostrand-bit/snipes-web), a tribute to Snipes (1982, SuperSet Software), seen through the eyes of the Vermazer, with a radar and X-ray walls of its own. See [SPEC.md](SPEC.md) for the specification and [VERMAZE82-SPEC.md](VERMAZE82-SPEC.md) for the rules it inherits.
 
-> Status: version 0.2.0 (M1, walkable maze), working toward 0.3.0 (M2, creatures and shooting). The rules are copied from Vermaze 82 1.3.0 with their tests, and the Vermazer moves freely. The page opens on the splash screen, over a drift through the maze; letters and digits set the skill level, and Enter or a click starts a walk through the maze at it, drawn in first person with Three.js, with no nests or Mazerats yet; a game whose last life is lost returns to the splash. W, A, S, D and the arrow keys move and turn, the mouse turns while the pointer is locked, and P pauses, with the mouse sensitivity on the pause overlay. `?seed=N` picks the maze.
+> Status: version 0.2.0 (M1, walkable maze), working toward 0.3.0 (M2, creatures and shooting). The rules are copied from Vermaze 82 1.3.0 with their tests, and the Vermazer moves freely. The page opens on the splash screen, over a drift through the maze; letters and digits set the skill level, and Enter or a click starts a game at it, drawn in first person with Three.js, with nests, Mazerats, ghosts and shots as low-poly models that slide between steps; a game that is won or lost returns to the splash. W, A, S, D and the arrow keys move and turn, the mouse turns while the pointer is locked, the left button or Space fires, and P pauses, with the mouse sensitivity on the pause overlay. `?seed=N` picks the maze, and `?preview=models` shows the models.
 
 **Live:** https://vermazer-3d.martin-jo-strand.workers.dev
 
@@ -43,20 +43,21 @@ To roll back: `npx wrangler rollback`, or Cloudflare dashboard → Worker → **
 
 ## Layout
 
-| Path                | Purpose                                                    |
-| ------------------- | ---------------------------------------------------------- |
-| `src/core/`         | Pure game logic, copied from Vermaze 82 1.3.0              |
-| `src/render/`       | Three.js renderer and its pure camera and wall functions   |
-| `src/input/`        | Keyboard and mouse to the core's input, as pure functions  |
-| `src/page.ts`       | The page's options and its game loop, as pure functions    |
-| `src/main.ts`       | Entry point                                                |
-| `tests/unit/`       | Unit tests                                                 |
-| `tests/sim/`        | Headless whole-game simulations                            |
-| `tests/e2e/`        | Playwright tests                                           |
-| `scripts/e2e.js`    | Runs the Playwright tests, in a virtual display if needed  |
-| `.github/`          | Workflows and Dependabot                                   |
-| `SPEC.md`           | Specification                                              |
-| `VERMAZE82-SPEC.md` | Frozen copy of the Vermaze 82 specification, for its rules |
+| Path                | Purpose                                                     |
+| ------------------- | ----------------------------------------------------------- |
+| `src/core/`         | Pure game logic, copied from Vermaze 82 1.3.0               |
+| `src/render/`       | Three.js renderer, models, and pure camera and figure views |
+| `src/input/`        | Keyboard and mouse to the core's input, as pure functions   |
+| `src/page.ts`       | The page's options and its game loop, as pure functions     |
+| `src/main.ts`       | Entry point: the game, or `?preview=models`                 |
+| `src/game.ts`       | The game page: splash, controls, pause and the game loop    |
+| `tests/unit/`       | Unit tests                                                  |
+| `tests/sim/`        | Headless whole-game simulations                             |
+| `tests/e2e/`        | Playwright tests                                            |
+| `scripts/e2e.js`    | Runs the Playwright tests, in a virtual display if needed   |
+| `.github/`          | Workflows and Dependabot                                    |
+| `SPEC.md`           | Specification                                               |
+| `VERMAZE82-SPEC.md` | Frozen copy of the Vermaze 82 specification, for its rules  |
 
 ## License & credits
 

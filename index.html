@@ -65,6 +65,26 @@
       #splash .dim {
         color: #6b7a8f;
       }
+      #models {
+        position: fixed;
+        inset: 0;
+        display: grid;
+        grid-template-columns: repeat(8, 1fr);
+        grid-template-rows: repeat(2, 1fr);
+        align-items: end;
+        justify-items: center;
+        margin: 0;
+        padding: 0 0 1rem;
+        list-style: none;
+        color: #aebdcc;
+        font:
+          0.875rem system-ui,
+          sans-serif;
+        text-align: center;
+      }
+      #models[hidden] {
+        display: none;
+      }
     </style>
   </head>
   <body>
@@ -101,6 +121,7 @@
         <output id="sensitivity-value"></output>
       </label>
     </div>
+    <ol id="models" hidden></ol>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
