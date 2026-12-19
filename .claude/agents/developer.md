@@ -21,5 +21,9 @@ Rules:
 - Do not change `SPEC.md`. If a requirement is unclear or wrong, stop and report it.
 - Do not commit or push. That happens after verification.
 - Do not verify your own work or claim that it is verified.
+- When you fix a bug, find every caller of the function first, then fix the root cause once in the shared code.
+- Code you move or merge keeps its error handling and validation.
+- A deliberate shortcut with a known limit gets a comment: `// shortcut: <the limit>, <when to upgrade>`.
+- Comments say only why, never what, in one line.
 
 End with a short list of changed files and anything you could not complete.
