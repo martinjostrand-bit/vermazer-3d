@@ -25,7 +25,7 @@ Rules:
 - Code you move or merge keeps its error handling and validation.
 - A deliberate shortcut with a known limit gets a comment: `// shortcut: <the limit>, <when to upgrade>`.
 - Comments say only why, never what, in one line.
-- Before you fix a failure, reproduce it and state the cause you suspect. Test that cause with one change at a time.
+- Before you fix a failure, reproduce it and list the likely causes, most likely first. Test them in that order, one change at a time.
 - After three fixes that did not work, stop and report to Martin instead of trying a fourth.
 
 End with a short list of changed files and anything you could not complete.
