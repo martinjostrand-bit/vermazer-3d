@@ -2,8 +2,9 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 // Spec 5.5 (Versioning), 3D-11 (Versions: the last work package of each milestone sets its
-// version, M1 0.2.0), 3D-12 (M1 – Walkable maze (0.2.0)) and 3D-12.1 WP 10: version 0.2.0 in
-// `package.json` and its `CHANGELOG.md` section.
+// version, M1 0.2.0, M2 0.3.0), 3D-12 (M1 – Walkable maze (0.2.0), M2 – Creatures and shooting
+// (0.3.0)) and 3D-12.1 WP 10 and WP 13: version 0.3.0 in `package.json` and its `CHANGELOG.md`
+// section, before the 0.2.0 section of M1.
 //
 // A section of `CHANGELOG.md` begins with a line "## X.Y.Z" followed by anything (such as
 // "– unreleased – Skeleton"), and runs to the next "## " line. The newest version comes first.
@@ -22,45 +23,64 @@ function sections(): { heading: string; body: string }[] {
   });
 }
 
-// The 0.2.0 section, or an empty one when there is none.
-function section020(): { heading: string; body: string } {
+function headingOf(version: string): RegExp {
+  return new RegExp(`^## ${version.replaceAll(".", "\\.")}(\\s|$)`);
+}
+
+// The section for `version`, or an empty one when there is none.
+function section(version: string): { heading: string; body: string } {
   return (
-    sections().find((s) => /^## 0\.2\.0(\s|$)/.test(s.heading)) ?? {
+    sections().find((s) => headingOf(version).test(s.heading)) ?? {
       heading: "",
       body: "",
     }
   );
 }
 
-describe("3D-11 Versions: M1 sets version 0.2.0", () => {
-  it("is 0.2.0 in package.json", () => {
-    expect(pkg.version).toBe("0.2.0");
+function indexOf(version: string): number {
+  return sections().findIndex((s) => headingOf(version).test(s.heading));
+}
+
+describe("3D-11 Versions: M2 sets version 0.3.0", () => {
+  it("is 0.3.0 in package.json", () => {
+    expect(pkg.version).toBe("0.3.0");
   });
 });
 
-describe("5.5 Versioning: the CHANGELOG.md section for 0.2.0", () => {
+describe("5.5 Versioning: the CHANGELOG.md section for 0.3.0", () => {
   it("is the first section", () => {
     const [first] = sections();
-    expect(first?.heading).toMatch(/^## 0\.2\.0(\s|$)/);
+    expect(first?.heading).toMatch(headingOf("0.3.0"));
   });
 
   it("is there once", () => {
-    const found = sections().filter((s) => /^## 0\.2\.0(\s|$)/.test(s.heading));
+    const found = sections().filter((s) => headingOf("0.3.0").test(s.heading));
     expect(found).toHaveLength(1);
   });
 
-  it("names the milestone, M1 – Walkable maze (3D-12)", () => {
-    const { heading, body } = section020();
-    expect(`${heading}\n${body}`).toMatch(/M1|Walkable maze/i);
+  it("names the milestone, M2 – Creatures and shooting (3D-12)", () => {
+    const { heading, body } = section("0.3.0");
+    expect(`${heading}\n${body}`).toMatch(/M2|Creatures and shooting/i);
   });
 
   it("lists what changed", () => {
-    expect(section020().body).toMatch(/^- \S/m);
+    expect(section("0.3.0").body).toMatch(/^- \S/m);
+  });
+});
+
+describe("5.5 Versioning: the earlier CHANGELOG.md sections stay after it", () => {
+  it("keeps the 0.2.0 section of M1 – Walkable maze, once, right after 0.3.0", () => {
+    const found = sections().filter((s) => headingOf("0.2.0").test(s.heading));
+    expect(found).toHaveLength(1);
+    expect(indexOf("0.3.0")).toBeGreaterThanOrEqual(0);
+    expect(indexOf("0.2.0")).toBe(indexOf("0.3.0") + 1);
+    const { heading, body } = section("0.2.0");
+    expect(`${heading}\n${body}`).toMatch(/M1|Walkable maze/i);
+    expect(body).toMatch(/^- \S/m);
   });
 
-  it("keeps the 0.1.0 section after it", () => {
-    const headings = sections().map((s) => s.heading);
-    const at = headings.findIndex((h) => /^## 0\.1\.0(\s|$)/.test(h));
-    expect(at).toBeGreaterThan(0);
+  it("keeps the 0.1.0 section after the 0.2.0 section", () => {
+    expect(indexOf("0.2.0")).toBeGreaterThanOrEqual(0);
+    expect(indexOf("0.1.0")).toBeGreaterThan(indexOf("0.2.0"));
   });
 });
