@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.0 – unreleased – M2, Creatures and shooting
+
+- Games have nests, Mazerats and ghosts again, drawn as low-poly models that slide between steps; `?preview=models` shows every model.
+- The Vermazer fires free-aim shots along its heading, which bounce off walls like mirrors at the letters with bouncing shots, and stop within 10° of head-on.
+- A destroyed nest explodes in 3D with a ring, eight spinning cubes and a flash, and a bursting ghost swells and pops into a ring and ten drops.
+- The view fades to dark when the Vermazer dies and back when it respawns.
+- Wall edges turn #9fdcff while deadly walls are on.
+
 ## 0.2.0 – 2026-12-17 – M1, Walkable maze
 
 - The Vermazer moves and turns freely, with flush stops, slides along walls and wrap-around; it is hit by its exact footprint, and deadly walls kill it.
