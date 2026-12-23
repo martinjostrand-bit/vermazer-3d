@@ -17,6 +17,13 @@
         width: 100%;
         height: 100%;
       }
+      #cover {
+        position: fixed;
+        inset: 0;
+        background: #05070d;
+        opacity: 0;
+        pointer-events: none;
+      }
       .screen {
         position: fixed;
         inset: 0;
@@ -89,6 +96,7 @@
   </head>
   <body>
     <canvas id="game"></canvas>
+    <div id="cover"></div>
     <div id="splash" class="screen">
       <h1>Vermazer 3D</h1>
       <p>Mutant Sniper Maze Rats</p>

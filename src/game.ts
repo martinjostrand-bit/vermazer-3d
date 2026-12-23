@@ -16,7 +16,14 @@ import {
   tickInput,
 } from "./input/controls";
 import { advanceGame, pageOptions } from "./page";
-import { createRenderer } from "./render/scene";
+import {
+  burstParts,
+  coverOpacity,
+  explosionParts,
+  nextCover,
+  type Cover,
+} from "./render/effects";
+import { createRenderer, type GameFrame } from "./render/scene";
 import { cameraView, driftView } from "./render/view";
 
 // Spec 3D-5, 4.3 and 3D-12 (interim behaviour): the page opens on the splash screen, over the
@@ -37,6 +44,7 @@ const shownVersion = document.getElementById("version") as HTMLElement;
 const overlay = document.getElementById("paused") as HTMLElement;
 const slider = document.getElementById("sensitivity") as HTMLInputElement;
 const shown = document.getElementById("sensitivity-value") as HTMLElement;
+const coverShown = document.getElementById("cover") as HTMLElement;
 const draw = createRenderer(canvas);
 
 // The game played, or undefined while the splash screen shows.
@@ -44,6 +52,10 @@ let state: GameState | undefined;
 let previous: GameState | undefined;
 let carriedMs = 0;
 let lastTime: number | undefined;
+// Spec 3D-6, Effects: the game's explosions, bursts and death and respawn cover.
+let explosions: GameFrame["explosions"] = [];
+let bursts: GameFrame["bursts"] = [];
+let cover: Cover | undefined;
 let splashTime: number | undefined;
 let controls = newControls();
 let paused = false;
@@ -200,9 +212,11 @@ function frame(time: number): void {
     splashTime ??= time;
     prompt.style.opacity = String(blink(time - splashTime));
     draw(DRIFT_MAZE, driftView(DRIFT_MAZE, time - splashTime));
+    cover = nextCover(cover, undefined, undefined, time);
   } else {
     playFrame(time, state);
   }
+  coverShown.style.opacity = String(coverOpacity(cover, time));
   requestAnimationFrame(frame);
 }
 
@@ -224,12 +238,28 @@ function playFrame(time: number, current: GameState): void {
   previous = result.previous ?? previous ?? current;
   state = result.state;
   carriedMs = result.carriedMs;
+  // Spec 3: an effect's time 0 is this frame's; the page finds destroyed nests by comparing the
+  // nests before and after the frame's ticks.
+  const after = state;
+  explosions = [
+    ...explosions.filter((e) => explosionParts(time - e.start) !== undefined),
+    ...current.nests
+      .filter((n) => !after.nests.some((m) => m.x === n.x && m.y === n.y))
+      .map(({ x, y }) => ({ x, y, start: time })),
+  ];
+  bursts = [
+    ...bursts.filter((b) => burstParts(time - b.start) !== undefined),
+    ...result.bursts.map(({ x, y, dx, dy }) => ({ x, y, dx, dy, start: time })),
+  ];
+  cover = nextCover(cover, current, state, time);
   const alpha = carriedMs / TICK_MS;
   draw(state.maze, cameraView(previous, state, alpha, pendingTurn(controls)), {
     previous,
     current: state,
     alpha,
     ms: time,
+    explosions,
+    bursts,
   });
   if (state.cleared || state.gameOver) showSplash();
 }
@@ -243,6 +273,8 @@ function showSplash(): void {
   carriedMs = 0;
   lastTime = undefined;
   splashTime = undefined;
+  explosions = [];
+  bursts = [];
   splash.hidden = false;
   document.exitPointerLock?.();
 }

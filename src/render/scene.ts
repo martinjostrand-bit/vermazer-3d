@@ -2,6 +2,16 @@ import * as THREE from "three";
 import type { Grid, Point } from "../core/grid";
 import type { GameState } from "../core/state";
 import {
+  burstParts,
+  burstSwellModel,
+  explosionParts,
+  flashModel,
+  wallEdgeColour,
+  type Cube,
+  type Drop,
+  type Ring,
+} from "./effects";
+import {
   ghostModel,
   mazeratModel,
   mazeratShotModel,
@@ -14,7 +24,6 @@ import { figuresView, verticalFov, wallsNear, type CameraView } from "./view";
 const BACKGROUND = 0x05070d;
 const FLOOR = 0x0b0e17;
 const WALL = 0x3d6ee8;
-const WALL_EDGE = 0x3a5bd9;
 
 // Spec 3D-6: wall blocks are 4 cells tall; fog starts at 30 cells and hides everything from 60.
 const WALL_HEIGHT = 4;
@@ -63,13 +72,86 @@ THREE.ShaderChunk.fog_fragment = `
   gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, fogFactor);
 #endif`;
 
+// An effect that began at frame time `start`, at the top-left corner of its figure's footprint.
+export interface Effect extends Point {
+  readonly start: number;
+}
+
 // A game's frame: its figures as drawn `alpha` of a tick after the tick that made `current`,
-// `previous` being the state one tick before it (3D-6, Motion), at frame time `ms`.
+// `previous` being the state one tick before it (3D-6, Motion), at frame time `ms`, with the
+// explosions of its destroyed nests and the bursts of its ghosts going (dx, dy) (3D-6, Effects).
 export interface GameFrame {
   readonly previous: GameState;
   readonly current: GameState;
   readonly alpha: number;
   readonly ms: number;
+  readonly explosions: readonly Effect[];
+  readonly bursts: readonly (Effect & { dx: number; dy: number })[];
+}
+
+// Spec 3D-6, Wrap-around: `at` in the copy of the maze nearest the camera.
+function nearest(maze: Grid, view: CameraView, at: Point): Point {
+  return {
+    x: at.x + maze.width * Math.round((view.x - at.x) / maze.width),
+    y: at.y + maze.height * Math.round((view.y - at.y) / maze.height),
+  };
+}
+
+// The material of an effect's part, which fades, so it is transparent.
+function fading(colour: number, opacity: number): THREE.MeshLambertMaterial {
+  return new THREE.MeshLambertMaterial({
+    color: colour,
+    flatShading: true,
+    transparent: true,
+    opacity,
+  });
+}
+
+// A flat ring on the floor about (x, z), pulled in front of the floor it lies on.
+function ringMesh(ring: Ring, x: number, z: number): THREE.Mesh {
+  const geometry = new THREE.RingGeometry(
+    ring.radius - ring.width / 2,
+    ring.radius + ring.width / 2,
+    64,
+  );
+  geometry.rotateX(-Math.PI / 2);
+  const material = fading(ring.colour, ring.opacity);
+  material.polygonOffset = true;
+  material.polygonOffsetFactor = -1;
+  material.polygonOffsetUnits = -1;
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.position.set(x, ring.height, z);
+  return mesh;
+}
+
+// The angle is clockwise seen from above, and Three.js turns anticlockwise about y.
+function cubeMesh(cube: Cube, x: number, z: number): THREE.Mesh {
+  const mesh = new THREE.Mesh(
+    new THREE.BoxGeometry(cube.size, cube.size, cube.size),
+    fading(cube.colour, cube.opacity),
+  );
+  mesh.position.set(x + cube.x, cube.height, z + cube.y);
+  mesh.rotation.y = (-cube.angle * Math.PI) / 180;
+  return mesh;
+}
+
+function dropMesh(drop: Drop, x: number, z: number): THREE.Mesh {
+  const mesh = new THREE.Mesh(
+    new THREE.SphereGeometry(drop.radius, 12, 8),
+    fading(drop.colour, drop.opacity),
+  );
+  mesh.position.set(x + drop.x, drop.height, z + drop.y);
+  return mesh;
+}
+
+// Frees the GPU memory of an effect's parts, which are made again each frame.
+function dispose(object: THREE.Object3D): void {
+  object.traverse((part) => {
+    if (part instanceof THREE.Mesh) {
+      (part.geometry as THREE.BufferGeometry).dispose();
+      (part.material as THREE.Material).dispose();
+    }
+  });
 }
 
 // Spec 3D-6 and 3D-11: draws the maze in first person with Three.js on WebGL, on `canvas`, and
@@ -114,7 +196,7 @@ export function createRenderer(
   scene.add(blocks);
   const edges = new THREE.LineSegments(
     new THREE.BufferGeometry(),
-    new THREE.LineBasicMaterial({ color: WALL_EDGE }),
+    new THREE.LineBasicMaterial(),
   );
   scene.add(edges);
 
@@ -163,8 +245,7 @@ export function createRenderer(
       make: () => THREE.Object3D,
       at: Point,
     ): THREE.Object3D | undefined => {
-      const x = at.x + maze.width * Math.round((view.x - at.x) / maze.width);
-      const z = at.y + maze.height * Math.round((view.y - at.y) / maze.height);
+      const { x, y: z } = nearest(maze, view, at);
       if (
         Math.abs(x - view.x) > FIGURE_REACH ||
         Math.abs(z - view.y) > FIGURE_REACH
@@ -222,6 +303,45 @@ export function createRenderer(
     });
   }
 
+  // Spec 3D-6, Effects: their parts are made again each frame, as they change shape as they go;
+  // few are drawn at once, so they are not culled by distance, and the fog hides those far off.
+  const effects = new THREE.Group();
+  scene.add(effects);
+  function placeEffects(maze: Grid, view: CameraView, game?: GameFrame): void {
+    for (const part of effects.children) dispose(part);
+    effects.clear();
+    if (game === undefined) return;
+    for (const explosion of game.explosions) {
+      const parts = explosionParts(game.ms - explosion.start);
+      if (parts === undefined) continue;
+      const at = nearest(maze, view, explosion);
+      const [x, z] = [at.x + 2, at.y + 2];
+      effects.add(ringMesh(parts.ring, x, z));
+      for (const cube of parts.cubes) effects.add(cubeMesh(cube, x, z));
+      if (parts.flash !== undefined) {
+        const flash = flashModel(parts.flash.radius);
+        flash.position.set(x, parts.flash.height, z);
+        effects.add(flash);
+      }
+    }
+    for (const burst of game.bursts) {
+      const parts = burstParts(game.ms - burst.start);
+      if (parts === undefined) continue;
+      const at = nearest(maze, view, burst);
+      if (parts.swell !== undefined) {
+        const swell = burstSwellModel(burst.dx, burst.dy, parts.swell.scale);
+        swell.position.set(at.x, 0, at.y);
+        effects.add(swell);
+      }
+      if (parts.ring !== undefined) {
+        effects.add(ringMesh(parts.ring, at.x + 1, at.y + 1));
+      }
+      for (const drop of parts.drops) {
+        effects.add(dropMesh(drop, at.x + 1, at.y + 1));
+      }
+    }
+  }
+
   return (maze, view, game) => {
     const width = canvas.clientWidth;
     const height = canvas.clientHeight;
@@ -234,6 +354,8 @@ export function createRenderer(
     }
     placeWalls(maze, view);
     placeFigures(maze, view, game);
+    placeEffects(maze, view, game);
+    edges.material.color.setHex(wallEdgeColour(game?.current.skill));
     const heading = (view.heading * Math.PI) / 180;
     camera.position.set(view.x, view.height, view.y);
     camera.lookAt(
