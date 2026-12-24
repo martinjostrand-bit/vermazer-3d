@@ -147,19 +147,22 @@ export function moveShots(
 // head-on; otherwise it bounces: it keeps its place on that axis, that axis's part of its
 // direction is reversed, and one bounce is used. Then it hits what it overlaps at its new place.
 // Each shot blocked on an axis gives one of `contacts`, in the shots' order (3D-6, Wall blast).
+// `places` are where the shots were when they hit, in the order of `hits` (3D-7, Death flash).
 export function moveVermazerShots(
   maze: Grid,
   shots: readonly Shot[],
   hit: (shot: Shot) => number,
-): { shots: Shot[]; hits: number[]; contacts: WallContact[] } {
+): { shots: Shot[]; hits: number[]; places: Point[]; contacts: WallContact[] } {
   const flying: Shot[] = [];
   const hits: number[] = [];
+  const places: Point[] = [];
   const contacts: WallContact[] = [];
   const headOn = Math.tan((HEAD_ON * Math.PI) / 180);
   for (const shot of shots) {
     const struck = hit(shot);
     if (struck >= 0) {
       hits.push(struck);
+      places.push({ x: shot.x, y: shot.y });
       continue;
     }
     let { x, y, dx, dy, bounces = 0, bounced = false } = shot;
@@ -205,10 +208,12 @@ export function moveVermazerShots(
       bounced,
     };
     const at = hit(moved);
-    if (at >= 0) hits.push(at);
-    else flying.push(moved);
+    if (at >= 0) {
+      hits.push(at);
+      places.push({ x: moved.x, y: moved.y });
+    } else flying.push(moved);
   }
-  return { shots: flying, hits, contacts };
+  return { shots: flying, hits, places, contacts };
 }
 
 // Spec 3D-6, Wall blast: the coordinate of the face a shot's footprint meets, moving the way `d`

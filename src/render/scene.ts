@@ -27,7 +27,7 @@ import {
   vermazerShotModel,
 } from "./models";
 import { figuresView, verticalFov, wallsNear } from "./view";
-import { floorGrid, skyModel } from "./world";
+import { floorGrid, guideModel, guideStrip, skyModel } from "./world";
 import { throughWalls } from "./xray";
 
 // Spec 3D-6: the palette's colours for the world.
@@ -280,6 +280,20 @@ export function createRenderer(
     dispose(grid);
     grid = floorGrid(view);
     scene.add(grid);
+  }
+
+  // Spec 3D-7, Maze guide: one strip, placed for each frame of a game.
+  const guide = guideModel();
+  scene.add(guide);
+  function placeGuide(maze: Grid, view: Point, game?: GameFrame): void {
+    const strip = game && guideStrip(game.current);
+    guide.visible = strip !== undefined;
+    if (strip === undefined) return;
+    const at = nearest(maze, view, strip);
+    guide.position.set(at.x, 0, at.y);
+    guide.scale.set(strip.width, 1, strip.height);
+    guide.material.color.setHex(strip.colour);
+    guide.material.opacity = strip.opacity;
   }
 
   // Pushed back a little, so that the edge lines are not hidden by the faces they lie on.
@@ -565,6 +579,7 @@ export function createRenderer(
     camera.lookAt(target.x, target.height, target.y);
     sky.position.copy(camera.position);
     placeGrid(eye);
+    placeGuide(maze, eye, game);
     placeWalls(maze, eye);
     placeFigures(maze, eye, game);
     placeEffects(maze, eye, game);

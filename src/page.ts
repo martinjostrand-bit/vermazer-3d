@@ -27,7 +27,8 @@ export function pageOptions(
 // on the ticks run, as they were before, since the page reads each tick's bursts (3, A ghost's
 // burst). `wallContacts` and `mazeratsKilled` are those of the ticks run, in order, for the same
 // reason (3D-6, Plasma). `inPlay` is whether the Vermazer is in play after each tick run, in
-// order, since X-ray counts its energy in ticks (3D-10).
+// order, since X-ray counts its energy in ticks (3D-10). `died` is the state after the last tick
+// run that the Vermazer died on, since a frame can also hold its respawn (3D-7, Direction).
 export function advanceGame(
   state: GameState,
   input: InputState | (() => InputState),
@@ -41,6 +42,7 @@ export function advanceGame(
   wallContacts: WallContact[];
   mazeratsKilled: Point[];
   inPlay: boolean[];
+  died?: GameState;
 } {
   let current = state;
   let previous: GameState | undefined;
@@ -49,11 +51,13 @@ export function advanceGame(
   const wallContacts: WallContact[] = [];
   const mazeratsKilled: Point[] = [];
   const inPlay: boolean[] = [];
+  let died: GameState | undefined;
   while (time >= TICK_MS) {
     if (!current.cleared && !current.gameOver) {
       previous = current;
       current = step(current, typeof input === "function" ? input() : input);
       inPlay.push(current.respawn === 0);
+      if (current.death !== previous.death) died = current;
       wallContacts.push(...current.wallContacts);
       mazeratsKilled.push(...current.mazeratsKilled);
       // A ghost does not move on the step it bursts on, so its place finds it.
@@ -72,6 +76,7 @@ export function advanceGame(
     wallContacts,
     mazeratsKilled,
     inPlay,
+    died,
   };
 }
 

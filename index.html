@@ -17,6 +17,21 @@
         width: 100%;
         height: 100%;
       }
+      #hud {
+        position: fixed;
+        top: 1rem;
+        left: 1rem;
+        margin: 0;
+        color: #cccccc;
+        font: 1rem monospace;
+        white-space: pre;
+        pointer-events: none;
+      }
+      #flash {
+        position: fixed;
+        background: #f03c3c;
+        pointer-events: none;
+      }
       #instruments {
         position: fixed;
         top: 1rem;
@@ -104,6 +119,8 @@
   </head>
   <body>
     <canvas id="game"></canvas>
+    <div id="flash" hidden></div>
+    <p id="hud" hidden></p>
     <div id="instruments">
       <canvas id="radar" hidden></canvas>
       <div
