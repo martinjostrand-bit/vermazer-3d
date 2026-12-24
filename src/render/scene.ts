@@ -310,16 +310,12 @@ export function createRenderer(
         drawn.mazeratShots[i],
       );
     });
-    // The star is upright, and turned to face the camera, so that it is never seen edge on.
-    const facing = Math.PI / 2 - (view.heading * Math.PI) / 180;
     current.shots.forEach(({ number = 1 }, i) => {
-      const shape = number % 2;
-      const shot = place(
-        `shot ${shape}`,
+      place(
+        `shot ${number % 2}`,
         () => vermazerShotModel(number),
         drawn.shots[i],
       );
-      if (shot && shape === 1) shot.children[0].rotation.y = facing;
     });
   }
 
