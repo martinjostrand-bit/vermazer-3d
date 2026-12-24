@@ -27,6 +27,7 @@ import {
   vermazerShotModel,
 } from "./models";
 import { figuresView, verticalFov, wallsNear } from "./view";
+import { floorGrid, skyModel } from "./world";
 import { throughWalls } from "./xray";
 
 // Spec 3D-6: the palette's colours for the world.
@@ -183,10 +184,10 @@ function glowMesh(
   return model;
 }
 
-// Frees the GPU memory of an effect's parts, which are made again each frame.
+// Frees the GPU memory of parts that are made again, as effects are each frame.
 function dispose(object: THREE.Object3D): void {
   object.traverse((part) => {
-    if (part instanceof THREE.Mesh) {
+    if (part instanceof THREE.Mesh || part instanceof THREE.LineSegments) {
       (part.geometry as THREE.BufferGeometry).dispose();
       (part.material as THREE.Material).dispose();
     }
@@ -263,6 +264,23 @@ export function createRenderer(
   floor.rotation.x = -Math.PI / 2;
   floor.position.set(128, 0, 120);
   scene.add(floor);
+
+  // Spec 3D-6, Sky: centred on the camera in every frame, so that it turns with the view only.
+  const sky = skyModel();
+  scene.add(sky);
+
+  // Spec 3D-6, Floor grid: made again when the camera enters another cell.
+  let grid = new THREE.Object3D();
+  let gridFor = "";
+  function placeGrid(view: Point): void {
+    const cell = `${Math.floor(view.x)},${Math.floor(view.y)}`;
+    if (cell === gridFor) return;
+    gridFor = cell;
+    scene.remove(grid);
+    dispose(grid);
+    grid = floorGrid(view);
+    scene.add(grid);
+  }
 
   // Pushed back a little, so that the edge lines are not hidden by the faces they lie on.
   const wallSurface = new THREE.MeshLambertMaterial({
@@ -545,6 +563,8 @@ export function createRenderer(
     const { camera: eye, target } = view;
     camera.position.set(eye.x, eye.height, eye.y);
     camera.lookAt(target.x, target.height, target.y);
+    sky.position.copy(camera.position);
+    placeGrid(eye);
     placeWalls(maze, eye);
     placeFigures(maze, eye, game);
     placeEffects(maze, eye, game);
