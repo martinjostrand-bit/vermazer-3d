@@ -309,8 +309,8 @@ function playFrame(time: number, current: GameState): void {
     ...result.mazeratsKilled.map(({ x, y }) => ({ x, y, start: time })),
   ];
   deathView = nextDeathView(deathView, current, state, time, Math.random);
-  // Spec 3D-7: each death keeps a new record, and the core keeps the Vermazer where it died.
-  const angle = state.death === current.death ? undefined : flashAngle(state);
+  // Spec 3D-7: the angle at the tick of the frame's last death, not after a respawn in the frame.
+  const angle = result.died && flashAngle(result.died);
   if (angle !== undefined) flash = { angle, start: time };
   const alpha = carriedMs / TICK_MS;
   const view = deathFrame(
