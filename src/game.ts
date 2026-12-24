@@ -1,3 +1,4 @@
+import { levelSkill } from "./core/campaign";
 import { TICK_MS } from "./core/loop";
 import { generateMaze } from "./core/maze";
 import { isSkill } from "./core/skill";
@@ -29,6 +30,7 @@ import {
   type DeathView,
   type Fade,
 } from "./render/effects";
+import { flashAngle, flashBand, flashOpacity, hudText } from "./render/hud";
 import { drawRadar, radarDots, radarSize } from "./render/radar";
 import { createRenderer, type GameFrame } from "./render/scene";
 import { cameraView, driftView } from "./render/view";
@@ -54,10 +56,14 @@ const slider = document.getElementById("sensitivity") as HTMLInputElement;
 const shown = document.getElementById("sensitivity-value") as HTMLElement;
 const radarShown = document.getElementById("radar") as HTMLCanvasElement;
 const meterShown = document.getElementById("xray") as HTMLElement;
+const hudShown = document.getElementById("hud") as HTMLElement;
+const flashShown = document.getElementById("flash") as HTMLElement;
 const draw = createRenderer(canvas);
 
-// The game played, or undefined while the splash screen shows.
+// The game played, or undefined while the splash screen shows, and its campaign level's number in
+// a campaign.
 let state: GameState | undefined;
+let campaignLevel: number | undefined;
 let previous: GameState | undefined;
 let carriedMs = 0;
 let lastTime: number | undefined;
@@ -72,6 +78,8 @@ let seeThrough: Fade[] = [];
 // Spec 3D-10: the game's X-ray and the wall surfaces' opacity.
 let xray = newXray();
 let wallOpacity = 1;
+// Spec 3D-7, Death flash: the angle of the last death's flash and the frame time it began.
+let flash: { angle: number; start: number } | undefined;
 let splashTime: number | undefined;
 let controls = newControls();
 let paused = false;
@@ -109,10 +117,12 @@ function setSensitivity(value: number): void {
   store(SENSITIVITY_KEY, String(value));
 }
 
-// Spec 3D-5: a game at `level`, with the seed from `?seed=N` or a new one. A game started at the
-// skill level shown stores it as the last one started; a campaign does not (2.11).
-function startGame(level: string, stored: boolean): void {
-  if (stored) store(SKILL_KEY, level);
+// Spec 3D-5: a game at the skill level `level`, with the seed from `?seed=N` or a new one. A game
+// started at the skill level shown stores it as the last one started; a campaign's, at its level
+// number `campaign`, does not (2.11).
+function startGame(level: string, campaign?: number): void {
+  if (campaign === undefined) store(SKILL_KEY, level);
+  campaignLevel = campaign;
   const { seed } = pageOptions(
     location.search,
     Math.floor(Math.random() * 2 ** 32),
@@ -121,17 +131,19 @@ function startGame(level: string, stored: boolean): void {
   xray = newXray();
   wallOpacity = 1;
   seeThrough = [];
+  flash = undefined;
   splash.hidden = true;
   radarShown.hidden = false;
   meterShown.hidden = false;
+  hudShown.hidden = false;
   requestLock();
 }
 
 // Spec 3, Title: a letter A-Z, in either case, sets the skill level's letter, a digit 1-9 its
 // digit; Enter starts a game at it and Space a campaign at A1. Other keys do nothing.
 function splashKey(key: string): void {
-  if (key === "Enter") startGame(skill, true);
-  else if (key === " ") startGame("A1", false);
+  if (key === "Enter") startGame(skill);
+  else if (key === " ") startGame(levelSkill(1), 1);
   else if (/^[a-z]$/i.test(key)) skill = key.toUpperCase() + skill[1];
   else if (/^[1-9]$/.test(key)) skill = skill[0] + key;
   shownSkill.textContent = skill;
@@ -190,7 +202,7 @@ window.addEventListener("mousedown", (event) => {
   if (event.button !== 0) return;
   const target = event.target as Element;
   if (state === undefined) {
-    if (!target.closest("a")) startGame(skill, true);
+    if (!target.closest("a")) startGame(skill);
   } else if (paused) {
     if (!target.closest("label")) resume();
   } else if (document.pointerLockElement !== canvas) {
@@ -297,6 +309,9 @@ function playFrame(time: number, current: GameState): void {
     ...result.mazeratsKilled.map(({ x, y }) => ({ x, y, start: time })),
   ];
   deathView = nextDeathView(deathView, current, state, time, Math.random);
+  // Spec 3D-7: each death keeps a new record, and the core keeps the Vermazer where it died.
+  const angle = state.death === current.death ? undefined : flashAngle(state);
+  if (angle !== undefined) flash = { angle, start: time };
   const alpha = carriedMs / TICK_MS;
   const view = deathFrame(
     deathView,
@@ -330,6 +345,8 @@ function playFrame(time: number, current: GameState): void {
     diameter,
   );
   showMeter(diameter);
+  hudShown.textContent = hudText(state, campaignLevel);
+  showFlash(time);
   if (state.cleared || state.gameOver) showSplash();
 }
 
@@ -346,6 +363,19 @@ function showMeter(diameter: number): void {
   meterShown.setAttribute("aria-valuenow", String(xray.energy));
 }
 
+// Spec 3D-7, Death flash: the band along the screen's edge while it fades.
+function showFlash(time: number): void {
+  const opacity = flash === undefined ? 0 : flashOpacity(time - flash.start);
+  flashShown.hidden = opacity === 0;
+  if (flash === undefined || opacity === 0) return;
+  const band = flashBand(flash.angle, window.innerWidth, window.innerHeight);
+  flashShown.style.left = `${band.x}px`;
+  flashShown.style.top = `${band.y}px`;
+  flashShown.style.width = `${band.width}px`;
+  flashShown.style.height = `${band.height}px`;
+  flashShown.style.opacity = String(opacity);
+}
+
 // Spec 3D-12 (until WP 17): a game that is won or over returns to the splash, which shows the last
 // skill level shown, with its time from 0 again (3.1). The page exits the lock, which does not
 // pause (3D-4).
@@ -360,9 +390,12 @@ function showSplash(): void {
   wallBlasts = [];
   mazeratExplosions = [];
   seeThrough = [];
+  flash = undefined;
   splash.hidden = false;
   radarShown.hidden = true;
   meterShown.hidden = true;
+  hudShown.hidden = true;
+  flashShown.hidden = true;
   document.exitPointerLock?.();
 }
 

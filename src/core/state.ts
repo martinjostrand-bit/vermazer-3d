@@ -102,6 +102,12 @@ export interface Motion {
   readonly mazeratShots: readonly (Slide | undefined)[];
 }
 
+// Spec 3D-7, Death flash: the cause of the Vermazer's last death, with the centre of the killer's
+// footprint where it killed, or for a wall the direction of the move on the axis that touched it.
+export type Death =
+  | { readonly cause: "shot" | "mazerat" | "ghost"; readonly centre: Point }
+  | { readonly cause: "wall"; readonly direction: Point };
+
 // Spec 4.3: the game state is plain data, created from a seed and changed only by step().
 export interface GameState {
   /** Spec 2.6: the skill level, such as "A1". */
@@ -150,6 +156,9 @@ export interface GameState {
   /** Spec 3D-6: the face halves of the Mazerats killed by shots on this tick, leaving no ghost,
    * for drawing their explosions. The rules never read it. */
   readonly mazeratsKilled: readonly Point[];
+  /** Spec 3D-7: the Vermazer's last death, for drawing the death flash; undefined before the
+   * first. The rules never read it. */
+  readonly death?: Death;
 }
 
 // Spec 2.3 and 2.6: a new game at a skill level such as "A1"; anything other than a letter
@@ -222,11 +231,12 @@ export function createGame(
 // tick. The steps of the Mazerats, ghosts and Mazerats' shots are kept for drawing them (3D-6);
 // each new Mazerat and ghost gets its own identity. The position of a ghost that bursts is kept
 // for drawing it, and so are the wall contacts of the Vermazer's shots and the face halves of the
-// Mazerats killed by shots, except those that leave a ghost (3D-6, Plasma). Spec 2.7: the
-// Vermazer's shots score their kills, and on the tick the last nest, Mazerat and ghost go, the
-// level is cleared and the bonus added. Spec 2.2: the game is over at the end of the 120th tick
-// after the last death, unless the level is cleared on or before it. A game that is won or over
-// is returned unchanged.
+// Mazerats killed by shots, except those that leave a ghost (3D-6, Plasma), and so are the cause
+// and the killer's centre of a death, until the next death (3D-7). Spec 2.7: the Vermazer's shots
+// score their kills, and on the tick the last nest, Mazerat and ghost go, the level is cleared
+// and the bonus added. Spec 2.2: the game is over at the end of the 120th tick after the last
+// death, unless the level is cleared on or before it. A game that is won or over is returned
+// unchanged.
 export function step(state: GameState, input: InputState): GameState {
   if (state.cleared || state.gameOver) return state;
   const { maze } = state;
@@ -270,6 +280,7 @@ export function step(state: GameState, input: InputState): GameState {
     ...vermazer,
   ]);
   const hits = [...flying.hits, ...enemy.hits];
+  const places = [...flying.places, ...enemy.places];
   // Spec 2.5 and 2.6: the hits that damage nests; a Mazerat's shot does no damage to a nest
   // that resists it.
   const {
@@ -309,14 +320,15 @@ export function step(state: GameState, input: InputState): GameState {
     maxEnemies(state.skill) - ghosts.length,
     state.nextId + newGhosts.length,
   );
-  const shotDown = hits.includes(targets.length);
+  const shotDown = hits.indexOf(targets.length);
   const move =
-    state.respawn === 0 && !shotDown
+    state.respawn === 0 && shotDown < 0
       ? moveVermazer(maze, state.vermazer, input)
       : undefined;
   // Spec 3D-3: with deadly walls on, a Vermazer that touches a wall dies where it stood, turned,
   // and is out of play for the rest of the tick.
-  const walled = deadlyWalls && move?.touched === true;
+  const wall = deadlyWalls ? move?.touched : undefined;
+  const walled = wall !== undefined;
   const inPlay = move !== undefined && !walled;
   const moved =
     move === undefined
@@ -325,10 +337,11 @@ export function step(state: GameState, input: InputState): GameState {
         ? { ...state.vermazer, heading: move.vermazer.heading }
         : move.vermazer;
   // Spec 3D-3: the Mazerats measure from the grid position, and touch the exact footprint.
-  const touches = (all: readonly Mazerat[]) =>
-    inPlay &&
-    all.some((s) => overlaps(maze, mazeratBox(s), vermazerBox(moved)));
-  const touchedFirst = touches(spawned.mazerats);
+  const toucher = (all: readonly Mazerat[]) =>
+    inPlay
+      ? all.find((s) => overlaps(maze, mazeratBox(s), vermazerBox(moved)))
+      : undefined;
+  const touchedFirst = toucher(spawned.mazerats);
   const nests = spawned.nests.map(nestBox);
   const fired = stepMazerats(
     maze,
@@ -339,14 +352,14 @@ export function step(state: GameState, input: InputState): GameState {
     accuracy(state.skill),
   );
   const { mazerats } = fired;
-  const touched = touchedFirst || touches(mazerats);
+  const touched = touchedFirst ?? toucher(mazerats);
   const stepped = stepGhosts(
     maze,
     fired.rng,
     nests,
     ghosts,
     moved,
-    inPlay && !touched,
+    inPlay && touched === undefined,
     burstChance(state.skill),
   );
   const kept = (_: unknown, i: number) => i !== stepped.burst;
@@ -370,9 +383,25 @@ export function step(state: GameState, input: InputState): GameState {
     spawned.nests.length === 0 &&
     mazerats.length === 0 &&
     stepped.ghosts.length === 0;
+  // Spec 3D-7: at most one of these kills, as each takes the Vermazer out of play for the rest of
+  // the tick (2.4).
+  const death: Death | undefined =
+    shotDown >= 0
+      ? { cause: "shot", centre: centreOf(maze, shotBox(places[shotDown])) }
+      : wall !== undefined
+        ? { cause: "wall", direction: wall }
+        : touched !== undefined
+          ? { cause: "mazerat", centre: centreOf(maze, mazeratBox(touched)) }
+          : stepped.burst >= 0
+            ? {
+                cause: "ghost",
+                centre: centreOf(maze, ghostBox(ghosts[stepped.burst])),
+              }
+            : undefined;
   const life =
-    shotDown || walled || touched || stepped.burst >= 0
+    death !== undefined
       ? {
+          death,
           vermazer: moved,
           lives: Math.max(0, state.lives - 1),
           respawn: RESPAWN_TICKS,
@@ -449,6 +478,11 @@ export function step(state: GameState, input: InputState): GameState {
   };
 }
 
+// Spec 3D-7: the centre of a footprint, wrapped into the maze.
+function centreOf(maze: Grid, box: Box): Point {
+  return wrap(maze, { x: box.x + box.width / 2, y: box.y + box.height / 2 });
+}
+
 // Spec 2.4 and 2.10: a Mazerat's left and right halves, 2 x 2 cells each.
 function halves(mazerat: Mazerat): Box[] {
   const width = MAZERAT_W / 2;
@@ -462,17 +496,28 @@ function halves(mazerat: Mazerat): Box[] {
 
 // Spec 2.5 and 3: moves the Mazerats' `shots` on (moveShots) each on its own, so that the slide
 // of each, from `slides`, is known for drawing it: a step starts a new slide from where it was,
-// lasting until its next step is due.
+// lasting until its next step is due. `places` are where the shots were when they hit, in the
+// order of `hits` (3D-7): where a shot stood if it already overlapped its target, else one step on.
 function flyShots(
   maze: Grid,
   shots: readonly Shot[],
   slides: readonly (Slide | undefined)[],
   targets: readonly Box[],
-): { shots: Shot[]; hits: number[]; slides: (Slide | undefined)[] } {
+): {
+  shots: Shot[];
+  hits: number[];
+  places: Point[];
+  slides: (Slide | undefined)[];
+} {
   const flights = shots.map((s, i) => {
     const flight = moveShots(maze, [s], targets);
     return {
       ...flight,
+      places: flight.hits.map((hit) =>
+        overlaps(maze, shotBox(s), targets[hit])
+          ? { x: s.x, y: s.y }
+          : wrap(maze, { x: s.x + s.dx, y: s.y + s.dy }),
+      ),
       slides: flight.shots.map((t) => {
         const age = t.age ?? 0;
         let wait = 0;
@@ -484,6 +529,7 @@ function flyShots(
   return {
     shots: flights.flatMap((f) => f.shots),
     hits: flights.flatMap((f) => f.hits),
+    places: flights.flatMap((f) => f.places),
     slides: flights.flatMap((f) => f.slides),
   };
 }

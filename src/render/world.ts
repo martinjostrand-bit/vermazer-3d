@@ -1,6 +1,9 @@
 import * as THREE from "three";
-import type { Point } from "../core/grid";
+import { mazeGuide, type Side } from "../core/guide";
+import { wrap, type Box, type Point } from "../core/grid";
+import { BLOCK_H, BLOCK_W } from "../core/maze";
 import { createRng, nextFloat, type Rng } from "../core/rng";
+import type { GameState } from "../core/state";
 
 // Spec 3D-6, World: the floor grid and the sky. Map cells (x, y) are world (x, z), world y is up,
 // the floor is at y = 0, and one unit is one cell, as in the renderer (scene.ts).
@@ -24,10 +27,16 @@ const SKY_SEED = 0x5ea5;
 // camera's far plane at 70 (scene.ts).
 const SKY_RADIUS = 65;
 
+// Spec 3D-7, Maze guide: the strip's colour, opacity and width.
+const GUIDE_COLOUR = 0x35e0ff;
+const GUIDE_OPACITY = 0.6;
+const GUIDE_WIDTH = 0.25;
+
 // The floor and its marks are drawn in this order among the see-through parts of the scene, as
-// the grid and the sky write no depth.
-const SKY_ORDER = -2;
-const GRID_ORDER = -1;
+// the sky, the grid and the guide write no depth.
+const SKY_ORDER = -3;
+const GRID_ORDER = -2;
+const GUIDE_ORDER = -1;
 
 function gridMaterial(opacity: number): THREE.LineBasicMaterial {
   return new THREE.LineBasicMaterial({
@@ -132,4 +141,55 @@ export function skyModel(): THREE.Object3D {
     sky.add(points);
   }
   return sky;
+}
+
+// Spec 3D-7, Maze guide: the strip on the floor across the open cells of the guide's exit, along
+// the middle of its wall line, wrapped into the maze, or undefined when 3.3 finds no guide.
+export function guideStrip(
+  state: GameState,
+): (Box & { colour: number; opacity: number }) | undefined {
+  const guide = mazeGuide(state);
+  if (guide === undefined) return undefined;
+  const { room, exit } = guide;
+  // The wall line of each side, a room's top-left open cell being one cell in from its left and
+  // top wall lines.
+  const lines: Record<Side, number> = {
+    left: room.x - 1,
+    right: room.x + BLOCK_W - 1,
+    top: room.y - 1,
+    bottom: room.y + BLOCK_H - 1,
+  };
+  const middle = lines[exit] + (1 - GUIDE_WIDTH) / 2;
+  const strip =
+    exit === "left" || exit === "right"
+      ? { x: middle, y: room.y, width: GUIDE_WIDTH, height: BLOCK_H - 1 }
+      : { x: room.x, y: middle, width: BLOCK_W - 1, height: GUIDE_WIDTH };
+  return {
+    ...strip,
+    ...wrap(state.maze, strip),
+    colour: GUIDE_COLOUR,
+    opacity: GUIDE_OPACITY,
+  };
+}
+
+// Spec 3D-7, Maze guide: a square on the floor of 1 x 1 cells from the origin, to be scaled to
+// the strip, flat-shaded as other surfaces are (3D-6, Shading) and lifted like the grid so that
+// the floor does not hide it.
+export function guideModel(): THREE.Mesh<
+  THREE.PlaneGeometry,
+  THREE.MeshLambertMaterial
+> {
+  const square = new THREE.PlaneGeometry(1, 1)
+    .rotateX(-Math.PI / 2)
+    .translate(0.5, LIFT, 0.5);
+  const strip = new THREE.Mesh(
+    square,
+    new THREE.MeshLambertMaterial({
+      flatShading: true,
+      transparent: true,
+      depthWrite: false,
+    }),
+  );
+  strip.renderOrder = GUIDE_ORDER;
+  return strip;
 }
