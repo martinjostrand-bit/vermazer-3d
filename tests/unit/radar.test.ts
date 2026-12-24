@@ -200,12 +200,7 @@ function world(
 // The radar's dots for `state`, seen from its Vermazer's centre and heading.
 function dotsOf(state: GameState, diameter = D): readonly Dot[] {
   const { x, y, heading } = state.vermazer;
-  return radar.radarDots(
-    state,
-    { x: x + 2, y: y + 2 },
-    heading,
-    diameter,
-  ) as readonly Dot[];
+  return radar.radarDots(state, { x: x + 2, y: y + 2 }, heading, diameter);
 }
 
 describe("3D-9 Radar: range 40 cells, Euclidean, ≤ inclusive", () => {
@@ -312,10 +307,7 @@ describe("3D-9 Radar: wrap-around, by the shortest signed offset", () => {
     ];
     expectDots(dotsOf(state), expected);
     // The same with the centre given in the maze's own copy.
-    expectDots(
-      radar.radarDots(state, { x: 0, y: 0 }, 0, D) as readonly Dot[],
-      expected,
-    );
+    expectDots(radar.radarDots(state, { x: 0, y: 0 }, 0, D), expected);
   });
 
   it("sees a nest 230 cells east as 26 cells west, the short way round", () => {
