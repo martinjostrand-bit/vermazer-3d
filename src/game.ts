@@ -14,8 +14,9 @@ import {
   sensitivityFrom,
   stepSensitivity,
   tickInput,
+  xrayHeld,
 } from "./input/controls";
-import { advanceGame, pageOptions } from "./page";
+import { advanceGame, newXray, pageOptions, stepXray } from "./page";
 import {
   burstParts,
   coverOpacity,
@@ -26,6 +27,7 @@ import {
 import { drawRadar, radarDots, radarSize } from "./render/radar";
 import { createRenderer, type GameFrame } from "./render/scene";
 import { cameraView, driftView } from "./render/view";
+import { fadeWalls, xrayMeter } from "./render/xray";
 
 // Spec 3D-5, 4.3 and 3D-12 (interim behaviour): the page opens on the splash screen, over the
 // drift through the maze of seed 1. Enter or a click there starts a game at the skill level
@@ -47,6 +49,7 @@ const slider = document.getElementById("sensitivity") as HTMLInputElement;
 const shown = document.getElementById("sensitivity-value") as HTMLElement;
 const coverShown = document.getElementById("cover") as HTMLElement;
 const radarShown = document.getElementById("radar") as HTMLCanvasElement;
+const meterShown = document.getElementById("xray") as HTMLElement;
 const draw = createRenderer(canvas);
 
 // The game played, or undefined while the splash screen shows.
@@ -58,6 +61,9 @@ let lastTime: number | undefined;
 let explosions: GameFrame["explosions"] = [];
 let bursts: GameFrame["bursts"] = [];
 let cover: Cover | undefined;
+// Spec 3D-10: the game's X-ray and the wall surfaces' opacity.
+let xray = newXray();
+let wallOpacity = 1;
 let splashTime: number | undefined;
 let controls = newControls();
 let paused = false;
@@ -104,8 +110,11 @@ function startGame(level: string, stored: boolean): void {
     Math.floor(Math.random() * 2 ** 32),
   );
   state = createGame(seed, level);
+  xray = newXray();
+  wallOpacity = 1;
   splash.hidden = true;
   radarShown.hidden = false;
+  meterShown.hidden = false;
   requestLock();
 }
 
@@ -241,6 +250,10 @@ function playFrame(time: number, current: GameState): void {
   previous = result.previous ?? previous ?? current;
   state = result.state;
   carriedMs = result.carriedMs;
+  // Spec 3D-10: one X-ray step for each tick that ran, so none while paused.
+  const held = xrayHeld(controls);
+  for (const play of result.inPlay) xray = stepXray(xray, held, play);
+  wallOpacity = fadeWalls(wallOpacity, xray.on, elapsedMs);
   // Spec 3: an effect's time 0 is this frame's; the page finds destroyed nests by comparing the
   // nests before and after the frame's ticks.
   const after = state;
@@ -263,6 +276,8 @@ function playFrame(time: number, current: GameState): void {
     ms: time,
     explosions,
     bursts,
+    xray: xray.on,
+    wallOpacity,
   });
   // Spec 3D-9: out of play, the core keeps the Vermazer where it died, so the radar stays there.
   const { diameter } = radarSize(window.innerHeight);
@@ -272,7 +287,21 @@ function playFrame(time: number, current: GameState): void {
     radarDots(state, { x: x + 2, y: y + 2 }, heading, diameter),
     diameter,
   );
+  showMeter(diameter);
   if (state.cleared || state.gameOver) showSplash();
+}
+
+// Spec 3D-10, Meter: the X-ray energy under the radar, as wide as it.
+function showMeter(diameter: number): void {
+  const { width, height, filled, fill, background, border } = xrayMeter(
+    xray.energy,
+    diameter,
+  );
+  meterShown.style.width = `${width}px`;
+  meterShown.style.height = `${height}px`;
+  meterShown.style.border = `1px solid ${border}`;
+  meterShown.style.background = `linear-gradient(to right, ${fill} ${filled}px, ${background} ${filled}px) border-box`;
+  meterShown.setAttribute("aria-valuenow", String(xray.energy));
 }
 
 // Spec 3D-12 (until WP 17): a game that is won or over returns to the splash, which shows the last
@@ -288,10 +317,13 @@ function showSplash(): void {
   bursts = [];
   splash.hidden = false;
   radarShown.hidden = true;
+  meterShown.hidden = true;
   document.exitPointerLock?.();
 }
 
 showSensitivity();
 shownSkill.textContent = skill;
 shownVersion.textContent = `v${__APP_VERSION__}`;
+// The splash shows only now that its keys and clicks have listeners, so none is lost.
+splash.hidden = false;
 requestAnimationFrame(frame);

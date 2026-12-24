@@ -19,6 +19,7 @@ import {
   vermazerShotModel,
 } from "./models";
 import { figuresView, verticalFov, wallsNear, type CameraView } from "./view";
+import { throughWalls } from "./xray";
 
 // Spec 3D-6: the palette's colours for the world.
 const BACKGROUND = 0x05070d;
@@ -79,7 +80,8 @@ export interface Effect extends Point {
 
 // A game's frame: its figures as drawn `alpha` of a tick after the tick that made `current`,
 // `previous` being the state one tick before it (3D-6, Motion), at frame time `ms`, with the
-// explosions of its destroyed nests and the bursts of its ghosts going (dx, dy) (3D-6, Effects).
+// explosions of its destroyed nests and the bursts of its ghosts going (dx, dy) (3D-6, Effects),
+// whether X-ray is on and the wall surfaces' opacity (3D-10).
 export interface GameFrame {
   readonly previous: GameState;
   readonly current: GameState;
@@ -87,6 +89,8 @@ export interface GameFrame {
   readonly ms: number;
   readonly explosions: readonly Effect[];
   readonly bursts: readonly (Effect & { dx: number; dy: number })[];
+  readonly xray: boolean;
+  readonly wallOpacity: number;
 }
 
 // Spec 3D-6, Wrap-around: `at` in the copy of the maze nearest the camera.
@@ -181,15 +185,16 @@ export function createRenderer(
   scene.add(floor);
 
   // Pushed back a little, so that the edge lines are not hidden by the faces they lie on.
+  const wallSurface = new THREE.MeshLambertMaterial({
+    color: WALL,
+    flatShading: true,
+    polygonOffset: true,
+    polygonOffsetFactor: 1,
+    polygonOffsetUnits: 1,
+  });
   const blocks = new THREE.InstancedMesh(
     new THREE.BoxGeometry(1, WALL_HEIGHT, 1),
-    new THREE.MeshLambertMaterial({
-      color: WALL,
-      flatShading: true,
-      polygonOffset: true,
-      polygonOffsetFactor: 1,
-      polygonOffsetUnits: 1,
-    }),
+    wallSurface,
     MOST_WALLS,
   );
   blocks.frustumCulled = false;
@@ -264,24 +269,39 @@ export function createRenderer(
       list[n].visible = true;
       return list[n];
     };
-    const { previous, current, alpha, ms } = game;
+    const { previous, current, alpha, ms, xray } = game;
+    // Spec 3D-10, Through walls: while X-ray is on, a Mazerat, ghost or nest is placed twice, as
+    // itself and as its copy drawn through the walls.
+    const figure = (
+      kind: string,
+      make: () => THREE.Object3D,
+      at: Point,
+    ): THREE.Object3D[] =>
+      [
+        place(kind, make, at),
+        xray
+          ? place(`${kind} through walls`, () => throughWalls(make()), at)
+          : undefined,
+      ].filter((model) => model !== undefined);
     const drawn = figuresView(previous, current, alpha);
     const lit = Math.floor(ms / FLASH_MS) % 2 === 0;
     for (const { x, y, hits } of current.nests) {
       const stage = Math.floor(hits / 5);
-      const nest = place(`nest ${stage}`, () => nestModel(hits), { x, y });
-      const core = nest?.getObjectByName("core");
-      if (core) core.visible = lit;
+      const nests = figure(`nest ${stage}`, () => nestModel(hits), { x, y });
+      for (const nest of nests) {
+        const core = nest.getObjectByName("core");
+        if (core) core.visible = lit;
+      }
     }
     current.mazerats.forEach(({ dx, dy }, i) => {
-      place(
+      figure(
         `mazerat ${dx} ${dy}`,
         () => mazeratModel(dx, dy),
         drawn.mazerats[i],
       );
     });
     current.ghosts.forEach(({ dx, dy }, i) => {
-      place(`ghost ${dx} ${dy}`, () => ghostModel(dx, dy), drawn.ghosts[i]);
+      figure(`ghost ${dx} ${dy}`, () => ghostModel(dx, dy), drawn.ghosts[i]);
     });
     current.mazeratShots.forEach(({ dx, dy }, i) => {
       place(
@@ -356,6 +376,15 @@ export function createRenderer(
     placeFigures(maze, view, game);
     placeEffects(maze, view, game);
     edges.material.color.setHex(wallEdgeColour(game?.current.skill));
+    // Spec 3D-10, Look: see-through walls write no depth, so that the walls behind them show too;
+    // the edges stay solid.
+    const opacity = game?.wallOpacity ?? 1;
+    if (wallSurface.transparent !== opacity < 1) {
+      wallSurface.transparent = opacity < 1;
+      wallSurface.depthWrite = opacity === 1;
+      wallSurface.needsUpdate = true;
+    }
+    wallSurface.opacity = opacity;
     const heading = (view.heading * Math.PI) / 180;
     camera.position.set(view.x, view.height, view.y);
     camera.lookAt(

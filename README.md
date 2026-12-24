@@ -2,7 +2,7 @@
 
 Vermazer 3D is a first-person browser maze shooter: the rules of [Vermaze 82](https://github.com/martinjostrand-bit/snipes-web), a tribute to Snipes (1982, SuperSet Software), seen through the eyes of the Vermazer, with a radar and X-ray walls of its own. See [SPEC.md](SPEC.md) for the specification and [VERMAZE82-SPEC.md](VERMAZE82-SPEC.md) for the rules it inherits.
 
-> Status: version 0.3.0 (M2, creatures and shooting), working toward 0.4.0 (M3, radar and X-ray). The rules are copied from Vermaze 82 1.3.0 with their tests, and the Vermazer moves and aims freely. The page opens on the splash screen, over a drift through the maze; letters and digits set the skill level, and Enter or a click starts a game at it, drawn in first person with Three.js, with nests, Mazerats, ghosts and shots as low-poly models that slide between steps, nests exploding, ghosts bursting, a fade to dark on death and wall edges that light up while deadly walls are on; a game that is won or lost returns to the splash. W, A, S, D and the arrow keys move and turn, the mouse turns while the pointer is locked, the left button or Space fires shots that bounce off walls at the letters with bouncing shots, and P pauses, with the mouse sensitivity on the pause overlay. `?seed=N` picks the maze, and `?preview=models` shows the models.
+> Status: version 0.4.0 (M3, radar and X-ray), working toward 0.5.0 (M3b, look and feel). The rules are copied from Vermaze 82 1.3.0 with their tests, and the Vermazer moves and aims freely. The page opens on the splash screen, over a drift through the maze; letters and digits set the skill level, and Enter or a click starts a game at it, drawn in first person with Three.js, with nests, Mazerats, ghosts and shots as low-poly models that slide between steps, nests exploding, ghosts bursting, a fade to dark on death and wall edges that light up while deadly walls are on; a game that is won or lost returns to the splash. W, A, S, D and the arrow keys move and turn, the mouse turns while the pointer is locked, the left button or Space fires shots that bounce off walls at the letters with bouncing shots, the right button or X holds X-ray, which makes the walls see-through and shows Mazerats, ghosts and nests through them while its energy lasts, and P pauses, with the mouse sensitivity on the pause overlay. A radar in the top-right corner shows nests, Mazerats and ghosts nearby, with the X-ray energy meter under it. `?seed=N` picks the maze, and `?preview=models` shows the models.
 
 **Live:** https://vermazer-3d.martin-jo-strand.workers.dev
 
@@ -48,7 +48,7 @@ To roll back: `npx wrangler rollback`, or Cloudflare dashboard → Worker → **
 | `src/core/`         | Pure game logic, copied from Vermaze 82 1.3.0              |
 | `src/render/`       | Three.js renderer, models, effects, and pure views         |
 | `src/input/`        | Keyboard and mouse to the core's input, as pure functions  |
-| `src/page.ts`       | The page's options and its game loop, as pure functions    |
+| `src/page.ts`       | The page's options, game loop and X-ray, as pure functions |
 | `src/main.ts`       | Entry point: the game, or `?preview=models`                |
 | `src/game.ts`       | The game page: splash, controls, pause and the game loop   |
 | `tests/unit/`       | Unit tests                                                 |
