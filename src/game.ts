@@ -21,7 +21,9 @@ import {
   burstParts,
   coverOpacity,
   explosionParts,
+  mazeratExplosionParts,
   nextCover,
+  wallBlastParts,
   type Cover,
 } from "./render/effects";
 import { drawRadar, radarDots, radarSize } from "./render/radar";
@@ -57,9 +59,11 @@ let state: GameState | undefined;
 let previous: GameState | undefined;
 let carriedMs = 0;
 let lastTime: number | undefined;
-// Spec 3D-6, Effects: the game's explosions, bursts and death and respawn cover.
+// Spec 3D-6, Effects: the game's explosions, bursts, plasma and death and respawn cover.
 let explosions: GameFrame["explosions"] = [];
 let bursts: GameFrame["bursts"] = [];
+let wallBlasts: GameFrame["wallBlasts"] = [];
+let mazeratExplosions: GameFrame["mazeratExplosions"] = [];
 let cover: Cover | undefined;
 // Spec 3D-10: the game's X-ray and the wall surfaces' opacity.
 let xray = newXray();
@@ -267,6 +271,18 @@ function playFrame(time: number, current: GameState): void {
     ...bursts.filter((b) => burstParts(time - b.start) !== undefined),
     ...result.bursts.map(({ x, y, dx, dy }) => ({ x, y, dx, dy, start: time })),
   ];
+  wallBlasts = [
+    ...wallBlasts.filter(
+      (b) => wallBlastParts(time - b.start, b.dx, b.dy) !== undefined,
+    ),
+    ...result.wallContacts.map((c) => ({ ...c, start: time })),
+  ];
+  mazeratExplosions = [
+    ...mazeratExplosions.filter(
+      (e) => mazeratExplosionParts(time - e.start) !== undefined,
+    ),
+    ...result.mazeratsKilled.map(({ x, y }) => ({ x, y, start: time })),
+  ];
   cover = nextCover(cover, current, state, time);
   const alpha = carriedMs / TICK_MS;
   draw(state.maze, cameraView(previous, state, alpha, pendingTurn(controls)), {
@@ -276,6 +292,8 @@ function playFrame(time: number, current: GameState): void {
     ms: time,
     explosions,
     bursts,
+    wallBlasts,
+    mazeratExplosions,
     xray: xray.on,
     wallOpacity,
   });
@@ -315,6 +333,8 @@ function showSplash(): void {
   splashTime = undefined;
   explosions = [];
   bursts = [];
+  wallBlasts = [];
+  mazeratExplosions = [];
   splash.hidden = false;
   radarShown.hidden = true;
   meterShown.hidden = true;

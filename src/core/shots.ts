@@ -38,6 +38,15 @@ export interface Shot {
   readonly number?: number;
 }
 
+// Spec 3D-6, Wall blast: where a Vermazer's shot was blocked by a wall, on the face it met, and
+// the way the face looks out, (±1, 0), (0, ±1) or both ±1 at a corner.
+export interface WallContact {
+  readonly x: number;
+  readonly y: number;
+  readonly dx: number;
+  readonly dy: number;
+}
+
 export function shotBox(shot: Point): Box {
   return { x: shot.x, y: shot.y, width: SHOT_SIZE, height: SHOT_SIZE };
 }
@@ -137,13 +146,15 @@ export function moveShots(
 // disappears where it stood when it has no bounces left or meets the wall within 10° of
 // head-on; otherwise it bounces: it keeps its place on that axis, that axis's part of its
 // direction is reversed, and one bounce is used. Then it hits what it overlaps at its new place.
+// Each shot blocked on an axis gives one of `contacts`, in the shots' order (3D-6, Wall blast).
 export function moveVermazerShots(
   maze: Grid,
   shots: readonly Shot[],
   hit: (shot: Shot) => number,
-): { shots: Shot[]; hits: number[] } {
+): { shots: Shot[]; hits: number[]; contacts: WallContact[] } {
   const flying: Shot[] = [];
   const hits: number[] = [];
+  const contacts: WallContact[] = [];
   const headOn = Math.tan((HEAD_ON * Math.PI) / 180);
   for (const shot of shots) {
     const struck = hit(shot);
@@ -153,6 +164,7 @@ export function moveVermazerShots(
     }
     let { x, y, dx, dy, bounces = 0, bounced = false } = shot;
     let stopped = false;
+    let contact: WallContact | undefined;
     for (const axis of ["x", "y"] as const) {
       const next =
         axis === "x" ? { x: x + SPEED * dx, y } : { x, y: y + SPEED * dy };
@@ -160,6 +172,16 @@ export function moveVermazerShots(
         ({ x, y } = next);
         continue;
       }
+      // It overlapped no wall before, so the face met is that of the one row or column it enters.
+      contact =
+        axis === "x"
+          ? { x: faceMet(next.x, dx), y: y + 1, dx: -Math.sign(dx), dy: 0 }
+          : {
+              x: contact?.x ?? x + 1,
+              y: faceMet(next.y, dy),
+              dx: contact?.dx ?? 0,
+              dy: -Math.sign(dy),
+            };
       const [along, across] = axis === "x" ? [dx, dy] : [dy, dx];
       if (bounces === 0 || Math.abs(across) <= headOn * Math.abs(along)) {
         stopped = true;
@@ -169,6 +191,9 @@ export function moveVermazerShots(
       else dy = -dy;
       bounces--;
       bounced = true;
+    }
+    if (contact !== undefined) {
+      contacts.push({ ...contact, ...wrap(maze, contact) });
     }
     if (stopped) continue;
     const moved = {
@@ -183,7 +208,13 @@ export function moveVermazerShots(
     if (at >= 0) hits.push(at);
     else flying.push(moved);
   }
-  return { shots: flying, hits };
+  return { shots: flying, hits, contacts };
+}
+
+// Spec 3D-6, Wall blast: the coordinate of the face a shot's footprint meets, moving the way `d`
+// says to `next` on one axis.
+function faceMet(next: number, d: number): number {
+  return d > 0 ? Math.ceil(next + SHOT_SIZE) - 1 : Math.floor(next) + 1;
 }
 
 // Spec 2.10 and 3D-3: whether a shot's footprint at `at` overlaps a wall cell, that is shares

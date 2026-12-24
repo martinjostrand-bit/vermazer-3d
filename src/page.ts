@@ -1,5 +1,7 @@
 import { TICK_MS } from "./core/loop";
 import type { Ghost } from "./core/ghosts";
+import type { Point } from "./core/grid";
+import type { WallContact } from "./core/shots";
 import { step, type GameState, type InputState } from "./core/state";
 
 // Spec 4.3: `?seed=N`, a whole number from 0 to 2^32 - 1.
@@ -23,8 +25,9 @@ export function pageOptions(
 // input, or a function called once for each tick that runs, in order, for that tick's input, so
 // that the page's mouse turn goes to the next tick only (3D-4). `bursts` are the ghosts that burst
 // on the ticks run, as they were before, since the page reads each tick's bursts (3, A ghost's
-// burst). `inPlay` is whether the Vermazer is in play after each tick run, in order, since X-ray
-// counts its energy in ticks (3D-10).
+// burst). `wallContacts` and `mazeratsKilled` are those of the ticks run, in order, for the same
+// reason (3D-6, Plasma). `inPlay` is whether the Vermazer is in play after each tick run, in
+// order, since X-ray counts its energy in ticks (3D-10).
 export function advanceGame(
   state: GameState,
   input: InputState | (() => InputState),
@@ -35,18 +38,24 @@ export function advanceGame(
   previous?: GameState;
   carriedMs: number;
   bursts: Ghost[];
+  wallContacts: WallContact[];
+  mazeratsKilled: Point[];
   inPlay: boolean[];
 } {
   let current = state;
   let previous: GameState | undefined;
   let time = carriedMs + elapsedMs;
   const bursts: Ghost[] = [];
+  const wallContacts: WallContact[] = [];
+  const mazeratsKilled: Point[] = [];
   const inPlay: boolean[] = [];
   while (time >= TICK_MS) {
     if (!current.cleared && !current.gameOver) {
       previous = current;
       current = step(current, typeof input === "function" ? input() : input);
       inPlay.push(current.respawn === 0);
+      wallContacts.push(...current.wallContacts);
+      mazeratsKilled.push(...current.mazeratsKilled);
       // A ghost does not move on the step it bursts on, so its place finds it.
       for (const { x, y } of current.bursts) {
         const ghost = previous.ghosts.find((g) => g.x === x && g.y === y);
@@ -55,7 +64,15 @@ export function advanceGame(
     }
     time -= TICK_MS;
   }
-  return { state: current, previous, carriedMs: time, bursts, inPlay };
+  return {
+    state: current,
+    previous,
+    carriedMs: time,
+    bursts,
+    wallContacts,
+    mazeratsKilled,
+    inPlay,
+  };
 }
 
 // Spec 3D-10, Energy: X-ray falls by 1/300 per tick while on and rises by 1/900 while off, and
