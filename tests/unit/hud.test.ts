@@ -129,7 +129,9 @@ function ghost(x: number, y: number, dx: Axis, dy: Axis): Ghost {
 describe("3D-7 HUD: the status line of 3 (HUD)", () => {
   // The values, as whole words, in this order in `text`.
   function expectInOrder(text: string, values: readonly string[]): void {
-    const escaped = values.map((v) => v.replace(/[/]/g, "\\/"));
+    const escaped = values.map((v) =>
+      v.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&"),
+    );
     const pattern = new RegExp(
       escaped.map((v) => `(?<![\\w/])${v}(?![\\w/])`).join("[^]*?"),
     );
