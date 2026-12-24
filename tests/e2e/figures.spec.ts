@@ -1,15 +1,16 @@
 import { expect, test, type Page } from "@playwright/test";
 
 // Spec 3D-11 (Previews: `?preview=models`), 3D-6 (Figures), 3D-12 (Interim behaviour: until
-// WP 12 a game is a walk with no nests) and 3D-12.1 WP 12.
+// WP 12 a game is a walk with no nests) and 3D-12.1 WP 12 and WP 15d.
 //
 // - `?preview=models` shows each model of 3D-6 (Mazerat in its 8 directions, ghost, nest in its
-//   4 stages, the two Vermazer shots, a Mazerat shot) side by side, turning slowly, with their
-//   names as the page's text, instead of the game (4.3: like the other previews; without
-//   `?preview`, or with another value, the page shows the game, from its splash screen). The
-//   spec does not give the names' exact words, so the test looks for the figures' names as 3D-6
-//   writes them, in any case: "Mazerat", "ghost", "nest", a Vermazer's shot and a Mazerat's shot
-//   (each written "Vermazer shot", "Vermazer's shot", "Mazerat shot" or "Mazerat's shot").
+//   4 stages, the two Vermazer shots, a Mazerat shot, and from WP 15d the Vermazer) side by side,
+//   turning slowly, with their names as the page's text, instead of the game (4.3: like the
+//   other previews; without `?preview`, or with another value, the page shows the game, from its
+//   splash screen). The spec does not give the names' exact words, so the test looks for the
+//   figures' names as 3D-6 writes them, in any case: "Mazerat", "ghost", "nest", a Vermazer's
+//   shot and a Mazerat's shot (each written "Vermazer shot", "Vermazer's shot", "Mazerat shot" or
+//   "Mazerat's shot"), and the Vermazer, a name with "Vermazer" in it on a line without "shot".
 // - A game has nests and Mazerats from WP 12 on. Seed 241 at A1 has a nest in the Vermazer's
 //   room 5 cells ahead of it at the start, where its first Mazerat appears 2 s in; standing still
 //   there, the Vermazer is killed about 4.4 s in, and respawns 2 s later far away. So the view of
@@ -108,6 +109,22 @@ test.describe("3D-11 Previews: ?preview=models", () => {
     for (const [name, pattern] of NAMES) {
       expect(text, `names ${name}`).toMatch(pattern);
     }
+    expect(errors).toEqual([]);
+  });
+
+  // Spec 3D-11 and 3D-12.1 WP 15d: from WP 15d the models include the Vermazer, named on a line
+  // of its own, apart from its shots.
+  test("shows the Vermazer among the models, by name", async ({ page }) => {
+    const errors = await collectErrors(page);
+    await page.goto("/?preview=models");
+    await expect
+      .poll(() => page.locator("body").innerText())
+      .toMatch(NAMES[0][1]);
+    const lines = (await page.locator("body").innerText()).split("\n");
+    expect(
+      lines.filter((line) => /\bVermazer\b/i.test(line) && !/shot/i.test(line)),
+      `a name of the Vermazer among ${JSON.stringify(lines)}`,
+    ).not.toEqual([]);
     expect(errors).toEqual([]);
   });
 

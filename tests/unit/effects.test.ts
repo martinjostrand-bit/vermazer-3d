@@ -1,17 +1,17 @@
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
-import { createGame, type GameState } from "../../src/core/state";
 // Namespace import, so that a missing export fails these tests one by one.
 import * as effects from "../../src/render/effects";
 import { ghostModel } from "../../src/render/models";
 
-// Spec 3D-6 (Effects: Nest explosion, Ghost burst, Death and respawn, Deadly walls), 3 (design
-// principles 5 and 6, Nest explosion, A ghost's burst), 3D-11 (Tests), 3D-14 (Dec 20, 2026) and
-// 3D-12.1 WP 13: how the effects look at a given time comes from pure functions in
-// `src/render/effects.ts`, which the page calls with each effect's time in milliseconds since it
-// began (time 0 is the frame time of the first frame drawn after the tick it began on, 3), so
-// that pausing makes no difference to them. The drawing itself is checked in the play check
-// (6.4), not here.
+// Spec 3D-6 (Effects: Nest explosion, Ghost burst, Deadly walls), 3 (design principles 5 and 6,
+// Nest explosion, A ghost's burst), 3D-11 (Tests), 3D-14 (Dec 20, 2026) and 3D-12.1 WP 13: how
+// the effects look at a given time comes from pure functions in `src/render/effects.ts`, which
+// the page calls with each effect's time in milliseconds since it began (time 0 is the frame time
+// of the first frame drawn after the tick it began on, 3), so that pausing makes no difference to
+// them. The drawing itself is checked in the play check (6.4), not here. The death and respawn
+// view, which replaces WP 13's cover from WP 15d on (3D-12.1), is tested in
+// tests/unit/death-view.test.ts.
 //
 // Places are offsets in cells from the effect's centre on the floor plane, in the core's axes
 // (3D-3): x toward increasing columns (east), y toward increasing rows (south), so that angles
@@ -56,20 +56,6 @@ import { ghostModel } from "../../src/render/models";
 //   the floor and centred on its 2 x 2 cells. Like the models, it is in the ghost's own
 //   coordinates, the top-left corner of its footprint at the origin, map cells (x, y) as world
 //   (x, z), world y up, the floor at y = 0.
-// - The death and respawn cover (3D-6, Death and respawn), a #05070d cover over the 3D scene:
-//   - `nextCover(cover, before, after, time)` is the cover after a frame drawn at frame time
-//     `time`, given the cover before it (`undefined` for none) and the game state before and after
-//     the ticks run for that frame (the same state when no tick ran, as while paused), or
-//     `undefined` for both while no game is shown (the splash). A death is a frame on which the
-//     Vermazer goes out of play (`respawn` from 0 to above 0), a respawn one on which it comes
-//     back (`respawn` from above 0 to 0). The cover rises linearly at 1 per 600 ms from a death,
-//     and falls linearly at 1 per 400 ms from a respawn, both timed from that frame's time, and
-//     always within 0 to 1; a death while it falls, or a respawn while it rises, turns it around
-//     from its opacity at that moment, with no jump. A frame whose `before` is a new game's or
-//     campaign level's state before its first tick (`ticks` 0, from `createGame`) drops any
-//     cover the page had, and with no game there is no cover.
-//   - `coverOpacity(cover, time)` is the cover's opacity at frame time `time`, 0 for `undefined`.
-//   The tests only read covers through `coverOpacity`, so a cover may be any value.
 // - `wallEdgeColour(skill?)`: the colour wall edges are drawn in for a game at `skill`, such as
 //   "M5", or with no game (`undefined`, the splash's drift): #9fdcff while deadly walls are on
 //   (2.6: letters M to Z), else #3a5bd9 (3D-6, World and Deadly walls).
@@ -571,221 +557,6 @@ describe("3D-6 Effects: the ghost burst's swell is scaled about the centre of it
     expect(colours).toContain("#3ddc5a");
     for (const material of materials) {
       expect(material.opacity).toBeCloseTo(0.6, CLOSE);
-    }
-  });
-});
-
-// Game states for the cover: a game in play `ticks` ticks after it started, and the same game with
-// the Vermazer out of play, `respawn` ticks before it comes back.
-const GAME = createGame(1, "A1");
-
-function playing(ticks: number): GameState {
-  return { ...GAME, ticks, respawn: 0 };
-}
-
-function outOfPlay(ticks: number, respawn: number): GameState {
-  return { ...GAME, ticks, respawn, lives: GAME.lives - 1 };
-}
-
-type Cover = ReturnType<typeof effects.nextCover>;
-
-// The cover after a death on the frame at frame time `time`, from no cover.
-function diedAt(time: number, cover: Cover = undefined): Cover {
-  return effects.nextCover(cover, playing(100), outOfPlay(102, 119), time);
-}
-
-// The cover after a respawn on the frame at frame time `time`.
-function respawnedAt(time: number, cover: Cover): Cover {
-  return effects.nextCover(cover, outOfPlay(300, 1), playing(301), time);
-}
-
-describe("3D-6 Effects: Death and respawn, the cover rises linearly at 1 per 600 ms when the Vermazer dies", () => {
-  const T = 10_000;
-
-  it.each([
-    [0, 0],
-    [60, 0.1],
-    [150, 0.25],
-    [300, 0.5],
-    [450, 0.75],
-    [599, 599 / 600],
-    [600, 1],
-  ])("%s ms after the death it is %s", (ms, opacity) => {
-    expect(effects.coverOpacity(diedAt(T), T + ms)).toBeCloseTo(opacity, CLOSE);
-  });
-
-  it.each([601, 1000, 2000, 60_000])(
-    "%s ms after the death it is still 1: the cover lasts beyond 600 ms",
-    (ms) => {
-      expect(effects.coverOpacity(diedAt(T), T + ms)).toBeCloseTo(1, CLOSE);
-    },
-  );
-
-  it("is 0 while the Vermazer plays and has never died", () => {
-    let cover: Cover = undefined;
-    cover = effects.nextCover(cover, playing(10), playing(12), T);
-    cover = effects.nextCover(cover, playing(12), playing(13), T + 17);
-    for (const ms of [0, 17, 100, 1000]) {
-      expect(effects.coverOpacity(cover, T + ms)).toBeCloseTo(0, CLOSE);
-    }
-  });
-
-  it("goes on rising over frames with no event, and while paused (no tick run)", () => {
-    let cover = diedAt(T);
-    const out = outOfPlay(105, 116);
-    cover = effects.nextCover(cover, outOfPlay(102, 119), out, T + 50);
-    cover = effects.nextCover(cover, out, out, T + 200); // paused
-    cover = effects.nextCover(cover, out, out, T + 300); // paused
-    expect(effects.coverOpacity(cover, T + 300)).toBeCloseTo(0.5, CLOSE);
-    expect(effects.coverOpacity(cover, T + 450)).toBeCloseTo(0.75, CLOSE);
-  });
-
-  it("is 0 for undefined (no cover)", () => {
-    expect(effects.coverOpacity(undefined, 0)).toBe(0);
-    expect(effects.coverOpacity(undefined, 12_345)).toBe(0);
-  });
-});
-
-describe("3D-6 Effects: Death and respawn, the cover falls linearly at 1 per 400 ms when the Vermazer respawns", () => {
-  const DIED = 5_000;
-  const BACK = DIED + 2_000; // 120 ticks after the death (2.2)
-
-  it.each([
-    [0, 1],
-    [40, 0.9],
-    [100, 0.75],
-    [200, 0.5],
-    [300, 0.25],
-    [399, 1 / 400],
-    [400, 0],
-    [401, 0],
-    [5_000, 0],
-  ])("%s ms after the respawn it is %s", (ms, opacity) => {
-    const cover = respawnedAt(BACK, diedAt(DIED));
-    expect(effects.coverOpacity(cover, BACK + ms)).toBeCloseTo(opacity, CLOSE);
-  });
-
-  it("stays within 0 to 1 at every time from the frame of the death or respawn on", () => {
-    const died = diedAt(DIED);
-    const back = respawnedAt(BACK, died);
-    for (const [cover, from] of [
-      [died, DIED],
-      [back, BACK],
-    ] as const) {
-      for (let ms = 0; ms <= 3_000; ms += 7) {
-        const opacity = effects.coverOpacity(cover, from + ms);
-        expect(opacity).toBeGreaterThanOrEqual(0);
-        expect(opacity).toBeLessThanOrEqual(1);
-      }
-    }
-  });
-});
-
-describe("3D-6 Effects: Death and respawn, a death or respawn mid-fade turns the cover around with no jump", () => {
-  const T = 20_000;
-
-  it("a respawn while it rises falls from its opacity at that moment, at 1 per 400 ms", () => {
-    // Risen to 0.5 by 300 ms after the death.
-    const cover = respawnedAt(T + 300, diedAt(T));
-    expect(effects.coverOpacity(cover, T + 300)).toBeCloseTo(0.5, CLOSE);
-    expect(effects.coverOpacity(cover, T + 340)).toBeCloseTo(0.4, CLOSE);
-    expect(effects.coverOpacity(cover, T + 400)).toBeCloseTo(0.25, CLOSE);
-    expect(effects.coverOpacity(cover, T + 500)).toBeCloseTo(0, CLOSE);
-    expect(effects.coverOpacity(cover, T + 900)).toBeCloseTo(0, CLOSE);
-  });
-
-  it("a death while it falls rises from its opacity at that moment, at 1 per 600 ms", () => {
-    // Fallen to 0.75 by 100 ms after the respawn.
-    const back = respawnedAt(T, diedAt(T - 3_000));
-    const cover = diedAt(T + 100, back);
-    expect(effects.coverOpacity(cover, T + 100)).toBeCloseTo(0.75, CLOSE);
-    expect(effects.coverOpacity(cover, T + 160)).toBeCloseTo(0.85, CLOSE);
-    expect(effects.coverOpacity(cover, T + 250)).toBeCloseTo(1, CLOSE);
-    expect(effects.coverOpacity(cover, T + 1_000)).toBeCloseTo(1, CLOSE);
-  });
-
-  it("a death once it has fallen to 0 rises from 0", () => {
-    const back = respawnedAt(T, diedAt(T - 3_000));
-    const cover = diedAt(T + 1_000, back);
-    expect(effects.coverOpacity(cover, T + 1_000)).toBeCloseTo(0, CLOSE);
-    expect(effects.coverOpacity(cover, T + 1_300)).toBeCloseTo(0.5, CLOSE);
-  });
-
-  it("does not jump on the frame of the turn: the opacity just before and at it are the same", () => {
-    const rising = diedAt(T);
-    const turned = respawnedAt(T + 450, rising);
-    expect(effects.coverOpacity(turned, T + 450)).toBeCloseTo(
-      effects.coverOpacity(rising, T + 450),
-      CLOSE,
-    );
-  });
-});
-
-describe("3D-6 Effects: Death and respawn, the cover is dropped when a game is left or a new one starts", () => {
-  const T = 30_000;
-
-  it("there is none at a new game's start, after a death in the game before", () => {
-    const old = diedAt(T);
-    const fresh = createGame(2, "C3");
-    const cover = effects.nextCover(old, fresh, fresh, T + 3_000);
-    for (const ms of [3_000, 3_100, 5_000]) {
-      expect(effects.coverOpacity(cover, T + ms)).toBeCloseTo(0, CLOSE);
-    }
-  });
-
-  it("there is none on a new game's first frame that runs ticks", () => {
-    const fresh = createGame(2, "C3");
-    const cover = effects.nextCover(
-      diedAt(T),
-      fresh,
-      { ...fresh, ticks: 2 },
-      T + 3_000,
-    );
-    expect(effects.coverOpacity(cover, T + 3_000)).toBeCloseTo(0, CLOSE);
-    expect(effects.coverOpacity(cover, T + 4_000)).toBeCloseTo(0, CLOSE);
-  });
-
-  it("there is none at a campaign level's start (2.11), after a death in the level before", () => {
-    const old = diedAt(T);
-    const level = createGame(3, "B1", 12_345);
-    const cover = effects.nextCover(old, level, level, T + 2_500);
-    expect(effects.coverOpacity(cover, T + 2_500)).toBeCloseTo(0, CLOSE);
-    expect(effects.coverOpacity(cover, T + 2_900)).toBeCloseTo(0, CLOSE);
-  });
-
-  it("a death on a new game's first frame rises from 0, not from the old game's cover", () => {
-    const fresh = createGame(2, "C3");
-    const died = { ...fresh, ticks: 1, respawn: 120, lives: fresh.lives - 1 };
-    const cover = effects.nextCover(diedAt(T), fresh, died, T + 3_000);
-    expect(effects.coverOpacity(cover, T + 3_000)).toBeCloseTo(0, CLOSE);
-    expect(effects.coverOpacity(cover, T + 3_300)).toBeCloseTo(0.5, CLOSE);
-  });
-
-  it("stays at 1 through the game over, and there is none on the splash after it", () => {
-    // The last life is lost (2.2): the cover rises and stays.
-    const last = { ...GAME, lives: 1, ticks: 500, respawn: 0 };
-    const dying = { ...last, lives: 0, respawn: 120, ticks: 501 };
-    let cover = effects.nextCover(undefined, last, dying, T);
-    const over = { ...dying, respawn: 1, ticks: 620, gameOver: true };
-    cover = effects.nextCover(
-      cover,
-      { ...dying, respawn: 2, ticks: 619 },
-      over,
-      T + 2_000,
-    );
-    expect(effects.coverOpacity(cover, T + 2_000)).toBeCloseTo(1, CLOSE);
-    // The page shows the splash (3D-12, until WP 17): no game, so no cover.
-    cover = effects.nextCover(cover, undefined, undefined, T + 2_020);
-    for (const ms of [2_020, 2_100, 10_000]) {
-      expect(effects.coverOpacity(cover, T + ms)).toBeCloseTo(0, CLOSE);
-    }
-  });
-
-  it("the splash's drift is never covered", () => {
-    let cover: Cover = undefined;
-    for (let frame = 0; frame < 10; frame++) {
-      cover = effects.nextCover(cover, undefined, undefined, frame * 16);
-      expect(effects.coverOpacity(cover, frame * 16)).toBe(0);
     }
   });
 });
