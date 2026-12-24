@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.0 – unreleased – M3b, Look and feel
+
+- The floor has a faint grid along the cell edges in the wall-edge blue, stronger every 4 cells, and the sky a still field of 400 stars, so speed and turning read in first person.
+- The Vermazer's blue shot is a spiked sphere, and the yellow sphere shot is smaller.
+- Mazerats and ghosts have round sphere heads with eyes, pupils, a mouth and a band; the spear half stays an arrow.
+- A shot touching a wall makes a glowing blue plasma blast, and a Mazerat killed by a shot a glowing green plasma explosion.
+- On a death the camera glides out behind and above the Vermazer, which dissolves into cubes and builds up again where it respawns, with the walls in between see-through, before the camera glides back into first person.
+
 ## 0.4.0 – unreleased – M3, Radar and X-ray
 
 - A heading-up radar in the top-right corner shows nests, Mazerats in groups, close threats alone, and ghosts within 40 cells, and no walls or shots.

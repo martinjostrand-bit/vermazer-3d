@@ -1,0 +1,135 @@
+import * as THREE from "three";
+import type { Point } from "../core/grid";
+import { createRng, nextFloat, type Rng } from "../core/rng";
+
+// Spec 3D-6, World: the floor grid and the sky. Map cells (x, y) are world (x, z), world y is up,
+// the floor is at y = 0, and one unit is one cell, as in the renderer (scene.ts).
+
+// Spec 3D-6, Floor grid: the wall-edge blue, its opacities, the lift above the floor, and the
+// reach of 60 cells (Wrap-around).
+const GRID_COLOUR = 0x3a5bd9;
+const FAINT = 0.2;
+const STRONG = 0.35;
+const LIFT = 0.01;
+const REACH = 60;
+
+// Spec 3D-6, Sky: the stars, their colours, sizes, opacities and lowest elevation.
+const STAR_COUNT = 400;
+const STAR_COLOURS = [0xaebdcc, 0xe8eef5];
+const STAR_SIZES = [1, 1.5, 2];
+const LOWEST_OPACITY = 0.3;
+const LOWEST_ELEVATION = 3;
+const SKY_SEED = 0x5ea5;
+// Past the fog's 60 cells, so that walls in view hide the stars behind them, and inside the
+// camera's far plane at 70 (scene.ts).
+const SKY_RADIUS = 65;
+
+// The floor and its marks are drawn in this order among the see-through parts of the scene, as
+// the grid and the sky write no depth.
+const SKY_ORDER = -2;
+const GRID_ORDER = -1;
+
+function gridMaterial(opacity: number): THREE.LineBasicMaterial {
+  return new THREE.LineBasicMaterial({
+    color: GRID_COLOUR,
+    transparent: true,
+    opacity,
+    depthWrite: false,
+  });
+}
+
+// Spec 3D-6, Floor grid: the lines along the cell edges within 60 cells of `at` on both axes,
+// taken from its cell, so that the grid is the same anywhere in that cell. The maze's width and
+// height are multiples of 4, so the strong lines keep their places across its edges.
+export function floorGrid(at: Point): THREE.Object3D {
+  const x0 = Math.floor(at.x);
+  const y0 = Math.floor(at.y);
+  const lines: [number[], number[]] = [[], []];
+  const linesAt = (n: number): number[] => lines[n % 4 === 0 ? 1 : 0];
+  for (let i = -REACH; i <= REACH + 1; i++) {
+    const [c, r] = [x0 + i, y0 + i];
+    linesAt(c).push(c, LIFT, y0 - REACH, c, LIFT, y0 + REACH + 1);
+    linesAt(r).push(x0 - REACH, LIFT, r, x0 + REACH + 1, LIFT, r);
+  }
+  const grid = new THREE.Group();
+  [FAINT, STRONG].forEach((opacity, i) => {
+    const segments = new THREE.LineSegments(
+      new THREE.BufferGeometry().setAttribute(
+        "position",
+        new THREE.Float32BufferAttribute(lines[i], 3),
+      ),
+      gridMaterial(opacity),
+    );
+    segments.renderOrder = GRID_ORDER;
+    grid.add(segments);
+  });
+  return grid;
+}
+
+export interface Star {
+  readonly heading: number;
+  readonly elevation: number;
+  readonly size: number;
+  readonly colour: number;
+  readonly opacity: number;
+}
+
+// Spec 3D-6, Sky: the stars from a fixed seed, spread evenly over the sky above 3°.
+export function stars(): Star[] {
+  let rng: Rng = createRng(SKY_SEED);
+  const draw = (): number => {
+    const [value, next] = nextFloat(rng);
+    rng = next;
+    return value;
+  };
+  const low = Math.sin((LOWEST_ELEVATION * Math.PI) / 180);
+  return Array.from({ length: STAR_COUNT }, () => ({
+    heading: draw() * 360,
+    elevation: (Math.asin(low + draw() * (1 - low)) * 180) / Math.PI,
+    size: STAR_SIZES[Math.floor(draw() * STAR_SIZES.length)],
+    colour: STAR_COLOURS[Math.floor(draw() * STAR_COLOURS.length)],
+    opacity: LOWEST_OPACITY + draw() * (1 - LOWEST_OPACITY),
+  }));
+}
+
+// Spec 3D-6, Sky: the stars about the origin, where the renderer puts the camera, in one set of
+// points for each size, as a point's size is its material's; each star's colour and opacity are
+// its vertex's.
+export function skyModel(): THREE.Object3D {
+  const sky = new THREE.Group();
+  const all = stars();
+  for (const size of STAR_SIZES) {
+    const positions: number[] = [];
+    const colours: number[] = [];
+    for (const star of all.filter((s) => s.size === size)) {
+      const h = (star.heading * Math.PI) / 180;
+      const e = (star.elevation * Math.PI) / 180;
+      positions.push(
+        SKY_RADIUS * Math.cos(e) * Math.cos(h),
+        SKY_RADIUS * Math.sin(e),
+        SKY_RADIUS * Math.cos(e) * Math.sin(h),
+      );
+      const { r, g, b } = new THREE.Color(star.colour);
+      colours.push(r, g, b, star.opacity);
+    }
+    const points = new THREE.Points(
+      new THREE.BufferGeometry()
+        .setAttribute(
+          "position",
+          new THREE.Float32BufferAttribute(positions, 3),
+        )
+        .setAttribute("color", new THREE.Float32BufferAttribute(colours, 4)),
+      new THREE.PointsMaterial({
+        size,
+        sizeAttenuation: false,
+        vertexColors: true,
+        transparent: true,
+        depthWrite: false,
+        fog: false,
+      }),
+    );
+    points.renderOrder = SKY_ORDER;
+    sky.add(points);
+  }
+  return sky;
+}
