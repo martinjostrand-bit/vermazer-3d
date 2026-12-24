@@ -82,17 +82,22 @@ export function ignoreHeld(controls: Controls): Controls {
   return { ...controls, ignored: controls.held };
 }
 
+// Spec 3D-4, Held inputs: whether any of `names` is held and not ignored, as 1 or 0.
+function holding(controls: Controls, names: readonly string[]): 0 | 1 {
+  return names.some(
+    (name) => controls.held.includes(name) && !controls.ignored.includes(name),
+  )
+    ? 1
+    : 0;
+}
+
 // Spec 3D-3 and 3D-4: the core's input for the next tick, from the keys and buttons held and not
 // ignored, with the mouse turn so far, which the tick takes.
 export function tickInput(controls: Controls): {
   input: InputState;
   controls: Controls;
 } {
-  const active = controls.held.filter(
-    (name) => !controls.ignored.includes(name),
-  );
-  const holds = (...names: string[]): number =>
-    names.some((name) => active.includes(name)) ? 1 : 0;
+  const holds = (...names: string[]): number => holding(controls, names);
   const input: InputState = {
     forward: (holds("w", "ArrowUp") - holds("s", "ArrowDown")) as -1 | 0 | 1,
     strafe: (holds("d") - holds("a")) as -1 | 0 | 1,
@@ -101,6 +106,11 @@ export function tickInput(controls: Controls): {
     fire: holds(" ", buttonName(0)) === 1,
   };
   return { input, controls: { ...controls, turn: 0 } };
+}
+
+// Spec 3D-4 and 3D-10: X-ray is held by X or the right mouse button, outside the core's input.
+export function xrayHeld(controls: Controls): boolean {
+  return holding(controls, ["x", buttonName(2)]) === 1;
 }
 
 // Spec 3D-4, Sensitivity: the value stored under `vermazer-3d.sensitivity`, or null. One that is

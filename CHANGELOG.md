@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.0 – unreleased – M3, Radar and X-ray
+
+- A heading-up radar in the top-right corner shows nests, Mazerats in groups, close threats alone, and ghosts within 40 cells, and no walls or shots.
+- Holding the right mouse button or X turns on X-ray: wall surfaces fade to see-through over 200 ms with their edges solid, and Mazerats, ghosts and nests show on top of the walls.
+- X-ray uses energy, shown by a meter under the radar: 5 s of use from full, 15 s to refill from empty, a new press needed after it runs out, and full at each game start.
+
 ## 0.3.0 – unreleased – M2, Creatures and shooting
 
 - Games have nests, Mazerats and ghosts again, drawn as low-poly models that slide between steps; `?preview=models` shows every model.

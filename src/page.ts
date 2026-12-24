@@ -23,7 +23,8 @@ export function pageOptions(
 // input, or a function called once for each tick that runs, in order, for that tick's input, so
 // that the page's mouse turn goes to the next tick only (3D-4). `bursts` are the ghosts that burst
 // on the ticks run, as they were before, since the page reads each tick's bursts (3, A ghost's
-// burst).
+// burst). `inPlay` is whether the Vermazer is in play after each tick run, in order, since X-ray
+// counts its energy in ticks (3D-10).
 export function advanceGame(
   state: GameState,
   input: InputState | (() => InputState),
@@ -34,15 +35,18 @@ export function advanceGame(
   previous?: GameState;
   carriedMs: number;
   bursts: Ghost[];
+  inPlay: boolean[];
 } {
   let current = state;
   let previous: GameState | undefined;
   let time = carriedMs + elapsedMs;
   const bursts: Ghost[] = [];
+  const inPlay: boolean[] = [];
   while (time >= TICK_MS) {
     if (!current.cleared && !current.gameOver) {
       previous = current;
       current = step(current, typeof input === "function" ? input() : input);
+      inPlay.push(current.respawn === 0);
       // A ghost does not move on the step it bursts on, so its place finds it.
       for (const { x, y } of current.bursts) {
         const ghost = previous.ghosts.find((g) => g.x === x && g.y === y);
@@ -51,5 +55,36 @@ export function advanceGame(
     }
     time -= TICK_MS;
   }
-  return { state: current, previous, carriedMs: time, bursts };
+  return { state: current, previous, carriedMs: time, bursts, inPlay };
+}
+
+// Spec 3D-10, Energy: X-ray falls by 1/300 per tick while on and rises by 1/900 while off, and
+// turns on only at a press with at least 0.1 left.
+const XRAY_FALL = 1 / 300;
+const XRAY_RISE = 1 / 900;
+const XRAY_START = 0.1;
+
+// Spec 3D-10, Energy and Where: the page's X-ray, its energy from 0 to 1, whether it is on, and
+// whether its button was held on the last tick, so that a press can be told from a hold.
+export interface Xray {
+  readonly energy: number;
+  readonly on: boolean;
+  readonly held: boolean;
+}
+
+// Spec 3D-10: the X-ray when a game or campaign level starts.
+export function newXray(): Xray {
+  return { energy: 1, on: false, held: false };
+}
+
+// Spec 3D-10, Energy: the X-ray after one tick that runs, with its button `held` or not and the
+// Vermazer in play or not on that tick. It stays on only while held, in play and not empty.
+export function stepXray(xray: Xray, held: boolean, inPlay: boolean): Xray {
+  const pressed = held && !xray.held && xray.energy >= XRAY_START;
+  const on = held && inPlay && (xray.on || pressed);
+  if (!on) {
+    return { energy: Math.min(1, xray.energy + XRAY_RISE), on, held };
+  }
+  const energy = Math.max(0, xray.energy - XRAY_FALL);
+  return { energy, on: energy > 0, held };
 }

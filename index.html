@@ -24,14 +24,20 @@
         opacity: 0;
         pointer-events: none;
       }
-      #radar {
+      #instruments {
         position: fixed;
         top: 1rem;
         right: 1rem;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
         pointer-events: none;
       }
-      #radar[hidden] {
+      #instruments [hidden] {
         display: none;
+      }
+      #xray {
+        box-sizing: border-box;
       }
       .screen {
         position: fixed;
@@ -106,8 +112,18 @@
   <body>
     <canvas id="game"></canvas>
     <div id="cover"></div>
-    <canvas id="radar" hidden></canvas>
-    <div id="splash" class="screen">
+    <div id="instruments">
+      <canvas id="radar" hidden></canvas>
+      <div
+        id="xray"
+        role="meter"
+        aria-label="X-ray energy"
+        aria-valuemin="0"
+        aria-valuemax="1"
+        hidden
+      ></div>
+    </div>
+    <div id="splash" class="screen" hidden>
       <h1>Vermazer 3D</h1>
       <p>Mutant Sniper Maze Rats</p>
       <p id="version"></p>
