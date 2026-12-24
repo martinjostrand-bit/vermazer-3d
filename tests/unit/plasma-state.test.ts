@@ -822,7 +822,7 @@ describe("3D-6 Effects: Mazerat explosion, none for a hit that leaves a ghost or
 });
 
 describe("3D-6 Effects: Plasma, the page reads the view-only fields of every tick it runs (4.3)", () => {
-  const FRAME_OF_THREE = 3.5 * TICK_MS;
+  const FRAME_OF_FOUR = 4.5 * TICK_MS;
 
   // A game kept from being won by a nest that never spawns: on its first tick a shot stops at
   // the wall and another kills a Mazerat; on its third tick a second shot stops at the wall.
@@ -839,10 +839,10 @@ describe("3D-6 Effects: Plasma, the page reads the view-only fields of every tic
     });
   }
 
-  it("a frame of three ticks gives the contacts and kills of all three, in order, though its last tick has none", () => {
-    const result = page.advanceGame(busy(), NO_INPUT, 0, FRAME_OF_THREE);
-    // Guard: three ticks ran, and the last kept none.
-    expect(result.state.ticks).toBe(busy().ticks + 3);
+  it("a frame of four ticks gives the contacts and kills of all four, in order, though its last tick has none", () => {
+    const result = page.advanceGame(busy(), NO_INPUT, 0, FRAME_OF_FOUR);
+    // Guard: four ticks ran, and the last (the fourth) kept none.
+    expect(result.state.ticks).toBe(busy().ticks + 4);
     expect(result.state.wallContacts).toEqual([]);
     expect(result.state.mazeratsKilled).toEqual([]);
     const contacts = result.wallContacts.map(({ x, y, dx, dy }): Contact => ({
