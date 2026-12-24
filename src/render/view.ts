@@ -21,7 +21,7 @@ export interface CameraView {
 }
 
 // The offset from a to b on an axis that wraps after `size`, the short way round.
-function shortest(a: number, b: number, size: number): number {
+export function shortest(a: number, b: number, size: number): number {
   const d = (((b - a) % size) + size) % size;
   return d > size / 2 ? d - size : d;
 }

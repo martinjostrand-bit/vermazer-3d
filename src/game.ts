@@ -23,6 +23,7 @@ import {
   nextCover,
   type Cover,
 } from "./render/effects";
+import { drawRadar, radarDots, radarSize } from "./render/radar";
 import { createRenderer, type GameFrame } from "./render/scene";
 import { cameraView, driftView } from "./render/view";
 
@@ -45,6 +46,7 @@ const overlay = document.getElementById("paused") as HTMLElement;
 const slider = document.getElementById("sensitivity") as HTMLInputElement;
 const shown = document.getElementById("sensitivity-value") as HTMLElement;
 const coverShown = document.getElementById("cover") as HTMLElement;
+const radarShown = document.getElementById("radar") as HTMLCanvasElement;
 const draw = createRenderer(canvas);
 
 // The game played, or undefined while the splash screen shows.
@@ -103,6 +105,7 @@ function startGame(level: string, stored: boolean): void {
   );
   state = createGame(seed, level);
   splash.hidden = true;
+  radarShown.hidden = false;
   requestLock();
 }
 
@@ -261,6 +264,14 @@ function playFrame(time: number, current: GameState): void {
     explosions,
     bursts,
   });
+  // Spec 3D-9: out of play, the core keeps the Vermazer where it died, so the radar stays there.
+  const { diameter } = radarSize(window.innerHeight);
+  const { x, y, heading } = state.vermazer;
+  drawRadar(
+    radarShown,
+    radarDots(state, { x: x + 2, y: y + 2 }, heading, diameter),
+    diameter,
+  );
   if (state.cleared || state.gameOver) showSplash();
 }
 
@@ -276,6 +287,7 @@ function showSplash(): void {
   explosions = [];
   bursts = [];
   splash.hidden = false;
+  radarShown.hidden = true;
   document.exitPointerLock?.();
 }
 

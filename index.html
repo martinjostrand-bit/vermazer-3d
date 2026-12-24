@@ -24,6 +24,15 @@
         opacity: 0;
         pointer-events: none;
       }
+      #radar {
+        position: fixed;
+        top: 1rem;
+        right: 1rem;
+        pointer-events: none;
+      }
+      #radar[hidden] {
+        display: none;
+      }
       .screen {
         position: fixed;
         inset: 0;
@@ -97,6 +106,7 @@
   <body>
     <canvas id="game"></canvas>
     <div id="cover"></div>
+    <canvas id="radar" hidden></canvas>
     <div id="splash" class="screen">
       <h1>Vermazer 3D</h1>
       <p>Mutant Sniper Maze Rats</p>
