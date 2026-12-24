@@ -19,12 +19,15 @@ import {
 import { advanceGame, newXray, pageOptions, stepXray } from "./page";
 import {
   burstParts,
-  coverOpacity,
+  deathFrame,
   explosionParts,
+  fadeSeeThrough,
   mazeratExplosionParts,
-  nextCover,
+  nextDeathView,
   wallBlastParts,
-  type Cover,
+  wallsBetween,
+  type DeathView,
+  type Fade,
 } from "./render/effects";
 import { drawRadar, radarDots, radarSize } from "./render/radar";
 import { createRenderer, type GameFrame } from "./render/scene";
@@ -49,7 +52,6 @@ const shownVersion = document.getElementById("version") as HTMLElement;
 const overlay = document.getElementById("paused") as HTMLElement;
 const slider = document.getElementById("sensitivity") as HTMLInputElement;
 const shown = document.getElementById("sensitivity-value") as HTMLElement;
-const coverShown = document.getElementById("cover") as HTMLElement;
 const radarShown = document.getElementById("radar") as HTMLCanvasElement;
 const meterShown = document.getElementById("xray") as HTMLElement;
 const draw = createRenderer(canvas);
@@ -59,12 +61,14 @@ let state: GameState | undefined;
 let previous: GameState | undefined;
 let carriedMs = 0;
 let lastTime: number | undefined;
-// Spec 3D-6, Effects: the game's explosions, bursts, plasma and death and respawn cover.
+// Spec 3D-6, Effects: the game's explosions, bursts, plasma, and death and respawn view with the
+// walls it turns see-through.
 let explosions: GameFrame["explosions"] = [];
 let bursts: GameFrame["bursts"] = [];
 let wallBlasts: GameFrame["wallBlasts"] = [];
 let mazeratExplosions: GameFrame["mazeratExplosions"] = [];
-let cover: Cover | undefined;
+let deathView: DeathView | undefined;
+let seeThrough: Fade[] = [];
 // Spec 3D-10: the game's X-ray and the wall surfaces' opacity.
 let xray = newXray();
 let wallOpacity = 1;
@@ -116,6 +120,7 @@ function startGame(level: string, stored: boolean): void {
   state = createGame(seed, level);
   xray = newXray();
   wallOpacity = 1;
+  seeThrough = [];
   splash.hidden = true;
   radarShown.hidden = false;
   meterShown.hidden = false;
@@ -227,12 +232,20 @@ function frame(time: number): void {
     // Spec 3D-5: the splash's time starts at its first frame.
     splashTime ??= time;
     prompt.style.opacity = String(blink(time - splashTime));
-    draw(DRIFT_MAZE, driftView(DRIFT_MAZE, time - splashTime));
-    cover = nextCover(cover, undefined, undefined, time);
+    deathView = nextDeathView(
+      deathView,
+      undefined,
+      undefined,
+      time,
+      Math.random,
+    );
+    draw(
+      DRIFT_MAZE,
+      deathFrame(deathView, driftView(DRIFT_MAZE, time - splashTime), time),
+    );
   } else {
     playFrame(time, state);
   }
-  coverShown.style.opacity = String(coverOpacity(cover, time));
   requestAnimationFrame(frame);
 }
 
@@ -283,9 +296,19 @@ function playFrame(time: number, current: GameState): void {
     ),
     ...result.mazeratsKilled.map(({ x, y }) => ({ x, y, start: time })),
   ];
-  cover = nextCover(cover, current, state, time);
+  deathView = nextDeathView(deathView, current, state, time, Math.random);
   const alpha = carriedMs / TICK_MS;
-  draw(state.maze, cameraView(previous, state, alpha, pendingTurn(controls)), {
+  const view = deathFrame(
+    deathView,
+    cameraView(previous, state, alpha, pendingTurn(controls)),
+    time,
+  );
+  seeThrough = fadeSeeThrough(
+    seeThrough,
+    view.firstPerson ? [] : wallsBetween(state.maze, view.camera, view.model),
+    elapsedMs,
+  );
+  draw(state.maze, view, {
     previous,
     current: state,
     alpha,
@@ -296,6 +319,7 @@ function playFrame(time: number, current: GameState): void {
     mazeratExplosions,
     xray: xray.on,
     wallOpacity,
+    seeThrough,
   });
   // Spec 3D-9: out of play, the core keeps the Vermazer where it died, so the radar stays there.
   const { diameter } = radarSize(window.innerHeight);
@@ -335,6 +359,7 @@ function showSplash(): void {
   bursts = [];
   wallBlasts = [];
   mazeratExplosions = [];
+  seeThrough = [];
   splash.hidden = false;
   radarShown.hidden = true;
   meterShown.hidden = true;

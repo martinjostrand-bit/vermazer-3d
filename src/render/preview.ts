@@ -4,6 +4,7 @@ import {
   mazeratModel,
   mazeratShotModel,
   nestModel,
+  vermazerModel,
   vermazerShotModel,
 } from "./models";
 
@@ -26,11 +27,12 @@ const MODELS: readonly [name: string, make: () => THREE.Object3D][] = [
   ["Vermazer's shot, spiked sphere", () => vermazerShotModel(1)],
   ["Vermazer's shot, sphere", () => vermazerShotModel(2)],
   ["Mazerat's shot", () => mazeratShotModel(1, 0)],
+  ["Vermazer", () => vermazerModel(0)],
 ];
 
-// The models are in 2 rows of 8 slots, each slot 7 cells wide, and seen from the front, tilted
+// The models are in 2 rows of 9 slots, each slot 7 cells wide, and seen from the front, tilted
 // toward the camera so that their tops show; they turn at 0.5 radians per second.
-const COLUMNS = 8;
+const COLUMNS = 9;
 const SLOT = 7;
 const TILT = 0.4;
 const TURN = 0.5 / 1000;
@@ -73,7 +75,7 @@ export function showModels(
     const width = canvas.clientWidth;
     const height = canvas.clientHeight;
     renderer.setSize(width, height, false);
-    // The camera's view is the 8 columns of slots wide, and the rows share its height.
+    // The camera's view is the columns of slots wide, and the rows share its height.
     const rowHeight = (COLUMNS * SLOT * height) / width / 2;
     camera.left = 0;
     camera.right = COLUMNS * SLOT;

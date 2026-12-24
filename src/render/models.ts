@@ -281,3 +281,131 @@ export function vermazerShotModel(number: number): THREE.Object3D {
 export function mazeratShotModel(dx: number, dy: number): THREE.Object3D {
   return group([arrow(dx, dy, 1, 1)]);
 }
+
+// Spec 3, Vermazer: its colours, besides the white and the pupils' dark.
+const SHADE = 0xaebdcc;
+const ACCENT = 0x35e0ff;
+
+// Spec 3D-6: the sprite's x 0-132 spans 4 cells across and its y 0-134 spans 3 cells, from 3
+// cells above the floor down to it; each shape is 1 cell deep, a shape lying on another 0.04
+// deeper than it.
+const ACROSS_UNIT = 4 / 132;
+const UP_UNIT = 3 / 134;
+const DEPTH = 1;
+const LAYER = 0.04;
+const CENTRE_HEIGHT = 1.5;
+
+// The points of a rounded rectangle in sprite units, its corners as quarter circles.
+function roundedRect(
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  radius: number,
+): [number, number][] {
+  const corners: [number, number, number][] = [
+    [x + width - radius, y + height - radius, 0],
+    [x + radius, y + height - radius, 90],
+    [x + radius, y + radius, 180],
+    [x + width - radius, y + radius, 270],
+  ];
+  return corners.flatMap(([cx, cy, from]) =>
+    [0, 1, 2, 3].map((k): [number, number] => {
+      const a = ((from + 30 * k) * Math.PI) / 180;
+      return [cx + radius * Math.cos(a), cy + radius * Math.sin(a)];
+    }),
+  );
+}
+
+// A sprite shape extruded `layers` layers deeper than 1 cell, centred on the model's centre: the
+// sprite seen from behind, as the camera sees it, so its x runs to the Vermazer's right.
+function sprite(
+  points: readonly [number, number][],
+  layers: number,
+  colour: THREE.Material,
+): THREE.Mesh {
+  const depth = DEPTH + LAYER * layers;
+  const geometry = new THREE.ExtrudeGeometry(
+    new THREE.Shape(
+      points.map(
+        ([x, y]) =>
+          new THREE.Vector2(
+            -2 + x * ACROSS_UNIT,
+            3 - CENTRE_HEIGHT - y * UP_UNIT,
+          ),
+      ),
+    ),
+    { depth, bevelEnabled: false },
+  );
+  // The shape's (x, y) becomes (across, up), (z, y) here, and its depth runs along the heading, x.
+  geometry.rotateY(-Math.PI / 2);
+  geometry.translate(depth / 2, 0, 0);
+  return new THREE.Mesh(geometry, colour);
+}
+
+// Spec 3D-6 and 3 (Vermazer): the Vermazer at heading `heading` (3D-3), its sprite without
+// eyebrows, its eyes open and looking ahead, standing upright across its heading and turned about
+// its centre, 1.5 cells above its footprint's centre.
+export function vermazerModel(heading: number): THREE.Object3D {
+  const [white, shade, dark, accent] = [WHITE, SHADE, DARK, ACCENT].map(
+    material,
+  );
+  const shapes = [0, 72].flatMap((x) => [
+    sprite(roundedRect(x, 0, 60, 50, 8), 0, white),
+    sprite(roundedRect(x, 36, 60, 14, 4), 1, shade),
+    sprite(roundedRect(x + 24, 8, 12, 34, 3), 2, dark),
+    sprite(
+      [
+        [x + 26, 11],
+        [x + 30, 11],
+        [x + 30, 19],
+        [x + 26, 19],
+      ],
+      3,
+      accent,
+    ),
+  ]);
+  const body = [
+    sprite(
+      [
+        [0, 98],
+        [62, 62],
+        [62, 134],
+      ],
+      0,
+      white,
+    ),
+    sprite(
+      [
+        [132, 98],
+        [70, 62],
+        [70, 134],
+      ],
+      0,
+      white,
+    ),
+    sprite(
+      [
+        [0, 98],
+        [62, 98],
+        [62, 134],
+      ],
+      1,
+      shade,
+    ),
+    sprite(
+      [
+        [132, 98],
+        [70, 98],
+        [70, 134],
+      ],
+      1,
+      shade,
+    ),
+    sprite(roundedRect(63, 74, 6, 48, 2), 0, accent),
+  ];
+  const model = group([...shapes, ...body]);
+  model.position.set(2, CENTRE_HEIGHT, 2);
+  model.rotation.y = (-heading * Math.PI) / 180;
+  return group([model]);
+}

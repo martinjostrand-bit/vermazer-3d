@@ -1,7 +1,10 @@
 import * as THREE from "three";
+import { cellAt, wrap, type Grid, type Point } from "../core/grid";
 import type { GameState } from "../core/state";
 import { features } from "../core/skill";
 import { ghostModel } from "./models";
+import { shortest, type CameraView } from "./view";
+import { fadeWalls } from "./xray";
 
 // Spec 3D-6 (Effects) and 3 (Nest explosion, A ghost's burst, design principles 5 and 6): how
 // the effects look `ms` milliseconds after they began, as pure functions, so that pausing makes
@@ -330,41 +333,374 @@ export function burstSwellModel(
   return swell;
 }
 
-// Spec 3D-6, Death and respawn: the cover's opacity `from` at frame time `at`, changing by
-// `rate` per ms.
-export interface Cover {
-  readonly from: number;
-  readonly at: number;
-  readonly rate: number;
+// Spec 3D-6, Death and respawn view: the glide out, the dissolve, the build-up and the glide
+// back, in ms, and the dissolve's and build-up's cubes' latest starts and their own lengths.
+const GLIDE_OUT_MS = 600;
+const BUILD_UP_MS = 400;
+const GLIDE_BACK_MS = 300;
+const DISSOLVE_STARTS = 400;
+const DISSOLVE_CUBE_MS = 200;
+const BUILD_UP_STARTS = 250;
+const BUILD_UP_CUBE_MS = 150;
+
+// Spec 3D-6, Camera: first person is 2 cells above the floor, looking 12 cells ahead at that
+// height; out of it the camera is 6 cells behind the Vermazer's centre and 8 above the floor,
+// looking at the model's centre, 1.5 cells above the floor.
+const EYE_HEIGHT = 2;
+const LOOK_AHEAD = 12;
+const BEHIND = 6;
+const OUT_HEIGHT = 8;
+const MODEL_HEIGHT = 1.5;
+
+// Spec 3D-6, Figures: the model's box, 4 cells across, 1 deep and 3 tall, in 0.5-cell cubes.
+const MODEL_ACROSS = 4;
+const MODEL_DEEP = 1;
+const MODEL_TALL = 3;
+const CUBE = 0.5;
+
+// Spec 3D-6, Death and respawn view: walls within 3 cells of the line to the model fade.
+const SEE_THROUGH_REACH = 3;
+
+// A place in map cells and its height above the floor.
+export interface Place3 {
+  readonly x: number;
+  readonly y: number;
+  readonly height: number;
 }
 
-// Spec 3D-6, Death and respawn: the cover after a frame at frame time `time`, from the game states
-// before and after its ticks, or with no game (undefined, the splash) none. A death makes it rise
-// and a respawn fall, from its opacity then; a new game's or campaign level's first frame drops
-// the earlier one.
-export function nextCover(
-  cover: Cover | undefined,
-  before: GameState | undefined,
-  after: GameState | undefined,
-  time: number,
-): Cover | undefined {
-  if (before === undefined || after === undefined) return undefined;
-  const kept = before.ticks === 0 ? undefined : cover;
-  const died = before.respawn === 0 && after.respawn > 0;
-  const back = before.respawn > 0 && after.respawn === 0;
-  if (!died && !back) return kept;
+// Where the camera is and the point it looks at.
+export interface Eye {
+  readonly camera: Place3;
+  readonly target: Place3;
+}
+
+// A cube's centre in the model's frame: across to its right, along its heading, and up.
+export interface CubePlace {
+  readonly across: number;
+  readonly along: number;
+  readonly height: number;
+}
+
+export interface CubeLook {
+  readonly scale: number;
+  readonly opacity: number;
+}
+
+// Spec 3D-6, Dissolve: the model's cubes that hold part of it; the sprite's triangles leave the
+// two bottom outer corners empty.
+const ACROSS_CUBES = MODEL_ACROSS / CUBE;
+const DEEP_CUBES = MODEL_DEEP / CUBE;
+const CUBES: readonly CubePlace[] = Array.from(
+  { length: ACROSS_CUBES * DEEP_CUBES * (MODEL_TALL / CUBE) },
+  (_, i) => ({
+    across: -MODEL_ACROSS / 2 + CUBE * ((i % ACROSS_CUBES) + 0.5),
+    along:
+      -MODEL_DEEP / 2 +
+      CUBE * ((Math.floor(i / ACROSS_CUBES) % DEEP_CUBES) + 0.5),
+    height: CUBE * (Math.floor(i / (ACROSS_CUBES * DEEP_CUBES)) + 0.5),
+  }),
+).filter(
+  ({ across, height }) =>
+    height > CUBE || Math.abs(across) < MODEL_ACROSS / 2 - CUBE,
+);
+
+// Spec 3D-6, Death and respawn view: after a death, the glide out from `from` and the dissolve of
+// the model at `centre` and `heading`, each cube from its start, or hidden (undefined); after a
+// respawn, the build-up, each cube from its start, and the glide back. Both from frame time
+// `time`.
+export type DeathView =
+  | {
+      readonly kind: "out";
+      readonly time: number;
+      readonly from: Eye;
+      readonly centre: Point;
+      readonly heading: number;
+      readonly starts: readonly (number | undefined)[];
+    }
+  | {
+      readonly kind: "back";
+      readonly time: number;
+      readonly starts: readonly number[];
+    };
+
+// Spec 3D-6, Dissolve: a cube `ms` after the dissolve began, from its start `start`.
+export function dissolveCube(ms: number, start: number): CubeLook | undefined {
+  if (ms < start) return { scale: 1, opacity: 1 };
+  const left = 1 - (ms - start) / DISSOLVE_CUBE_MS;
+  return left > 0 ? { scale: left, opacity: left } : undefined;
+}
+
+// Spec 3D-6, Respawn: a cube `ms` after the build-up began, from its start `start`.
+export function buildUpCube(ms: number, start: number): CubeLook | undefined {
+  if (ms < start) return undefined;
+  const grown = Math.min(1, (ms - start) / BUILD_UP_CUBE_MS);
+  return { scale: grown, opacity: grown };
+}
+
+function unit(heading: number): [number, number] {
+  const r = (heading * Math.PI) / 180;
+  return [Math.cos(r), Math.sin(r)];
+}
+
+function firstPersonEye(view: CameraView): Eye {
+  const [dx, dy] = unit(view.heading);
   return {
-    from: coverOpacity(kept, time),
-    at: time,
-    rate: died ? 1 / 600 : -1 / 400,
+    camera: { x: view.x, y: view.y, height: EYE_HEIGHT },
+    target: {
+      x: view.x + LOOK_AHEAD * dx,
+      y: view.y + LOOK_AHEAD * dy,
+      height: EYE_HEIGHT,
+    },
   };
 }
 
-// Spec 3D-6, Death and respawn: the cover's opacity at frame time `time`.
-export function coverOpacity(cover: Cover | undefined, time: number): number {
-  if (cover === undefined) return 0;
-  const opacity = cover.from + cover.rate * (time - cover.at);
-  return Math.min(1, Math.max(0, opacity));
+function outEye(centre: Point, heading: number): Eye {
+  const [dx, dy] = unit(heading);
+  return {
+    camera: {
+      x: centre.x - BEHIND * dx,
+      y: centre.y - BEHIND * dy,
+      height: OUT_HEIGHT,
+    },
+    target: { x: centre.x, y: centre.y, height: MODEL_HEIGHT },
+  };
+}
+
+function towards(a: Place3, b: Place3, e: number): Place3 {
+  return {
+    x: a.x + e * (b.x - a.x),
+    y: a.y + e * (b.y - a.y),
+    height: a.height + e * (b.height - a.height),
+  };
+}
+
+// Spec 3D-6: a glide from `a` to `b`, eased, `t` of the way through its time.
+function glide(a: Eye, b: Eye, t: number): Eye {
+  const e = ease(Math.min(1, t));
+  return {
+    camera: towards(a.camera, b.camera, e),
+    target: towards(a.target, b.target, e),
+  };
+}
+
+// The view's eye, model and cubes at frame time `time`, before the box test; `firstPerson` is the
+// Vermazer's drawn first-person camera.
+function viewAt(
+  view: DeathView | undefined,
+  firstPerson: CameraView,
+  time: number,
+): {
+  eye: Eye;
+  firstPerson: boolean;
+  model: Point & { heading: number };
+  looks: readonly (CubeLook | undefined)[];
+} {
+  const drawn = { x: firstPerson.x, y: firstPerson.y };
+  const model = { ...drawn, heading: firstPerson.heading };
+  const fp = firstPersonEye(firstPerson);
+  const whole = CUBES.map(() => ({ scale: 1, opacity: 1 }));
+  const ms = view === undefined ? 0 : time - view.time;
+  if (view?.kind === "out") {
+    return {
+      eye: glide(
+        view.from,
+        outEye(view.centre, view.heading),
+        ms / GLIDE_OUT_MS,
+      ),
+      firstPerson: false,
+      model: { ...view.centre, heading: view.heading },
+      looks: view.starts.map((s) =>
+        s === undefined ? undefined : dissolveCube(ms, s),
+      ),
+    };
+  }
+  if (view === undefined || ms >= BUILD_UP_MS + GLIDE_BACK_MS) {
+    return { eye: fp, firstPerson: true, model, looks: whole };
+  }
+  const out = outEye(drawn, firstPerson.heading);
+  if (ms < BUILD_UP_MS) {
+    return {
+      eye: out,
+      firstPerson: false,
+      model,
+      looks: view.starts.map((s) => buildUpCube(ms, s)),
+    };
+  }
+  return {
+    eye: glide(out, fp, (ms - BUILD_UP_MS) / GLIDE_BACK_MS),
+    firstPerson: false,
+    model,
+    looks: whole,
+  };
+}
+
+// Spec 3D-6, Figures: whether `at` is inside the model's box, turned with it.
+function insideModel(at: Place3, model: Point & { heading: number }): boolean {
+  const [ux, uy] = unit(model.heading);
+  const [dx, dy] = [at.x - model.x, at.y - model.y];
+  return (
+    Math.abs(dx * ux + dy * uy) <= MODEL_DEEP / 2 &&
+    Math.abs(dy * ux - dx * uy) <= MODEL_ACROSS / 2 &&
+    at.height >= 0 &&
+    at.height <= MODEL_TALL
+  );
+}
+
+export interface DeathFrame extends Eye {
+  readonly firstPerson: boolean;
+  readonly model: Point & { readonly heading: number };
+  readonly cubes: readonly (CubePlace & CubeLook)[];
+}
+
+// Spec 3D-6, Camera and Death and respawn view: what the view `view` draws at frame time `time`,
+// with `firstPerson` the Vermazer's drawn first-person camera: where the camera is and looks,
+// whether it is in first person, the model's centre and heading, and its cubes drawn, none in
+// first person or while the camera is inside the model's box.
+export function deathFrame(
+  view: DeathView | undefined,
+  firstPerson: CameraView,
+  time: number,
+): DeathFrame {
+  const at = viewAt(view, firstPerson, time);
+  const hidden = at.firstPerson || insideModel(at.eye.camera, at.model);
+  const cubes = hidden
+    ? []
+    : CUBES.flatMap((place, i) => {
+        const look = at.looks[i];
+        return look === undefined ? [] : [{ ...place, ...look }];
+      });
+  return { ...at.eye, firstPerson: at.firstPerson, model: at.model, cubes };
+}
+
+// Spec 3D-6, Death and respawn view: the view after a frame at frame time `time`, from the game
+// states before and after its ticks, or with no game (undefined, the splash) none, and `random`
+// for the cubes' starts. A death glides out from where the camera is and dissolves the cubes
+// shown; a respawn builds up; a new game's or campaign level's first frame drops the earlier one.
+export function nextDeathView(
+  view: DeathView | undefined,
+  before: GameState | undefined,
+  after: GameState | undefined,
+  time: number,
+  random: () => number,
+): DeathView | undefined {
+  if (before === undefined || after === undefined) return undefined;
+  const kept = before.ticks === 0 ? undefined : view;
+  if (after.lives < before.lives) {
+    const { x, y, heading } = after.vermazer;
+    const centre = { x: x + 2, y: y + 2 };
+    const was = viewAt(kept, { ...centre, height: EYE_HEIGHT, heading }, time);
+    // The glide starts in the copy of the maze nearest the model, so it goes the short way.
+    const { width, height } = after.maze;
+    const near = (p: Place3): Place3 => ({
+      ...p,
+      x: centre.x + shortest(centre.x, p.x, width),
+      y: centre.y + shortest(centre.y, p.y, height),
+    });
+    return {
+      kind: "out",
+      time,
+      from: { camera: near(was.eye.camera), target: near(was.eye.target) },
+      centre,
+      heading,
+      starts: was.looks.map((look) =>
+        look === undefined ? undefined : DISSOLVE_STARTS * random(),
+      ),
+    };
+  }
+  if (before.respawn > 0 && after.respawn === 0) {
+    return {
+      kind: "back",
+      time,
+      starts: CUBES.map(() => BUILD_UP_STARTS * random()),
+    };
+  }
+  return kept;
+}
+
+// Spec 3D-6, Death and respawn view: the wall cells whose nearest point is within 3 cells of the
+// segment from `from` to `to` on the floor, the short way across a maze edge, each in the maze.
+// A cell the segment crosses has a corner within 0.71 cells of it, so the distances between the
+// segment's ends and the cell and between the cell's corners and the segment are enough.
+export function wallsBetween(maze: Grid, from: Point, to: Point): Point[] {
+  const end = {
+    x: from.x + shortest(from.x, to.x, maze.width),
+    y: from.y + shortest(from.y, to.y, maze.height),
+  };
+  const toSegment = (p: Point): number => {
+    const [dx, dy] = [end.x - from.x, end.y - from.y];
+    const length = dx * dx + dy * dy;
+    const f =
+      length === 0
+        ? 0
+        : Math.max(
+            0,
+            Math.min(1, ((p.x - from.x) * dx + (p.y - from.y) * dy) / length),
+          );
+    return Math.hypot(p.x - from.x - f * dx, p.y - from.y - f * dy);
+  };
+  const toCell = (p: Point, x: number, y: number): number =>
+    Math.hypot(
+      p.x - Math.max(x, Math.min(x + 1, p.x)),
+      p.y - Math.max(y, Math.min(y + 1, p.y)),
+    );
+  const cells: Point[] = [];
+  const reach = SEE_THROUGH_REACH;
+  for (
+    let y = Math.floor(Math.min(from.y, end.y) - reach);
+    y <= Math.max(from.y, end.y) + reach;
+    y++
+  ) {
+    for (
+      let x = Math.floor(Math.min(from.x, end.x) - reach);
+      x <= Math.max(from.x, end.x) + reach;
+      x++
+    ) {
+      if (cellAt(maze, { x, y }) !== "wall") continue;
+      const distance = Math.min(
+        toCell(from, x, y),
+        toCell(end, x, y),
+        ...[
+          [x, y],
+          [x + 1, y],
+          [x, y + 1],
+          [x + 1, y + 1],
+        ].map(([cx, cy]) => toSegment({ x: cx, y: cy })),
+      );
+      if (distance <= reach) cells.push(wrap(maze, { x, y }));
+    }
+  }
+  return cells;
+}
+
+// A wall cell turned see-through and its surface's opacity.
+export interface Fade extends Point {
+  readonly opacity: number;
+}
+
+// Spec 3D-6, Death and respawn view, and 3D-10, Look: the see-through walls `elapsedMs` after
+// `fades`, each cell `near` the line fading toward 0.25 and every other back toward 1, as X-ray
+// fades the walls; those back at 1 are left out.
+export function fadeSeeThrough(
+  fades: readonly Fade[],
+  near: readonly Point[],
+  elapsedMs: number,
+): Fade[] {
+  const key = ({ x, y }: Point): string => `${x},${y}`;
+  const close = new Set(near.map(key));
+  const was = new Map(fades.map((fade) => [key(fade), fade.opacity]));
+  return [
+    ...fades
+      .filter((fade) => !close.has(key(fade)))
+      .map((fade) => ({
+        ...fade,
+        opacity: fadeWalls(fade.opacity, false, elapsedMs),
+      })),
+    ...near.map(({ x, y }) => ({
+      x,
+      y,
+      opacity: fadeWalls(was.get(key({ x, y })) ?? 1, true, elapsedMs),
+    })),
+  ].filter((fade) => fade.opacity < 1);
 }
 
 // Spec 3D-6, World and Deadly walls: the wall edges' colour for a game at `skill`, or with no

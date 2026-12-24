@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import type { Grid, Point } from "../core/grid";
+import { wrap, type Grid, type Point } from "../core/grid";
 import type { GameState } from "../core/state";
 import {
   burstParts,
@@ -12,7 +12,10 @@ import {
   wallBlastParts,
   wallEdgeColour,
   type Cube,
+  type CubePlace,
+  type DeathFrame,
   type Drop,
+  type Fade,
   type Ring,
 } from "./effects";
 import {
@@ -20,9 +23,10 @@ import {
   mazeratModel,
   mazeratShotModel,
   nestModel,
+  vermazerModel,
   vermazerShotModel,
 } from "./models";
-import { figuresView, verticalFov, wallsNear, type CameraView } from "./view";
+import { figuresView, verticalFov, wallsNear } from "./view";
 import { throughWalls } from "./xray";
 
 // Spec 3D-6: the palette's colours for the world.
@@ -44,6 +48,11 @@ const FIGURE_REACH = FOG_FAR + 4;
 
 // Spec 3D-6: the nest's core flashes, shown and hidden for this many ms in turn.
 const FLASH_MS = 200;
+
+// Spec 3D-6, Figures and Dissolve: half the Vermazer model's box on each axis from its centre,
+// and half a cube's side.
+const MODEL_BOX = { along: 0.5, up: 1.5, across: 2 };
+const CUBE_HALF = 0.25;
 
 // The floor is one plane, large enough to reach 60 cells past every edge of the maze.
 const FLOOR_SIZE = 1000;
@@ -86,7 +95,8 @@ export interface Effect extends Point {
 // `previous` being the state one tick before it (3D-6, Motion), at frame time `ms`, with the
 // explosions of its destroyed nests, the bursts of its ghosts going (dx, dy), the wall blasts at
 // its shots' wall contacts facing (dx, dy) and the explosions of its Mazerats at their face halves
-// (3D-6, Effects), whether X-ray is on and the wall surfaces' opacity (3D-10).
+// (3D-6, Effects), whether X-ray is on and the wall surfaces' opacity (3D-10), and the walls
+// turned see-through by the death and respawn view (3D-6, Effects).
 export interface GameFrame {
   readonly previous: GameState;
   readonly current: GameState;
@@ -98,10 +108,11 @@ export interface GameFrame {
   readonly mazeratExplosions: readonly Effect[];
   readonly xray: boolean;
   readonly wallOpacity: number;
+  readonly seeThrough: readonly Fade[];
 }
 
-// Spec 3D-6, Wrap-around: `at` in the copy of the maze nearest the camera.
-function nearest(maze: Grid, view: CameraView, at: Point): Point {
+// Spec 3D-6, Wrap-around: `at` in the copy of the maze nearest the camera at `view`.
+function nearest(maze: Grid, view: Point, at: Point): Point {
   return {
     x: at.x + maze.width * Math.round((view.x - at.x) / maze.width),
     y: at.y + maze.height * Math.round((view.y - at.y) / maze.height),
@@ -182,14 +193,59 @@ function dispose(object: THREE.Object3D): void {
   });
 }
 
-// Spec 3D-6 and 3D-11: draws the maze in first person with Three.js on WebGL, on `canvas`, and
-// a game's figures when given one. Map cells (x, y) are world (x, z), with y up, so the map seen
-// from above is not mirrored. Returns the function that draws a frame.
+// Spec 3D-6, Dissolve: one of the model's cubes, a model at heading 0 with the cube's centre at
+// its origin, clipped by the cube's faces between it and the other cubes, so that it shows the
+// part of the model inside it. The faces on the model's outside clip nothing, as its deeper
+// layers reach beyond them. `local` are the clipping planes about the cube's centre, and
+// `planes` the same in the world, which its materials clip by.
+interface Piece {
+  readonly piece: THREE.Object3D;
+  readonly materials: readonly THREE.Material[];
+  readonly local: readonly THREE.Plane[];
+  readonly planes: readonly THREE.Plane[];
+}
+
+function modelPiece(cube: CubePlace): Piece {
+  const model = vermazerModel(0);
+  // At heading 0 the model's along is world x and its across world z, its centre at (2, 2).
+  model.position.set(-2 - cube.along, -cube.height, -2 - cube.across);
+  const axes: [THREE.Vector3, number, number][] = [
+    [new THREE.Vector3(1, 0, 0), cube.along, MODEL_BOX.along],
+    [new THREE.Vector3(0, 1, 0), cube.height - MODEL_BOX.up, MODEL_BOX.up],
+    [new THREE.Vector3(0, 0, 1), cube.across, MODEL_BOX.across],
+  ];
+  // A plane keeps what is on the side its normal points to.
+  const local = axes.flatMap(([axis, at, bound]) =>
+    [1, -1]
+      .filter((side) => Math.abs(at + side * CUBE_HALF) < bound)
+      .map(
+        (side) =>
+          new THREE.Plane(axis.clone().multiplyScalar(-side), CUBE_HALF),
+      ),
+  );
+  const planes = local.map((plane) => plane.clone());
+  const materials: THREE.Material[] = [];
+  model.traverse((part) => {
+    if (!(part instanceof THREE.Mesh)) return;
+    const material = part.material as THREE.Material;
+    if (materials.includes(material)) return;
+    material.clippingPlanes = planes;
+    material.transparent = true;
+    materials.push(material);
+  });
+  return { piece: new THREE.Group().add(model), materials, local, planes };
+}
+
+// Spec 3D-6 and 3D-11: draws the maze with Three.js on WebGL, on `canvas`, from the camera of
+// the death and respawn view's frame with its Vermazer model, and a game's figures when given
+// one. Map cells (x, y) are world (x, z), with y up, so the map seen from above is not mirrored.
+// Returns the function that draws a frame.
 export function createRenderer(
   canvas: HTMLCanvasElement,
-): (maze: Grid, view: CameraView, game?: GameFrame) => void {
+): (maze: Grid, view: DeathFrame, game?: GameFrame) => void {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
   renderer.setPixelRatio(window.devicePixelRatio);
+  renderer.localClippingEnabled = true;
   const camera = new THREE.PerspectiveCamera(90, 1, 0.1, FOG_FAR + 10);
 
   const scene = new THREE.Scene();
@@ -216,11 +272,8 @@ export function createRenderer(
     polygonOffsetFactor: 1,
     polygonOffsetUnits: 1,
   });
-  const blocks = new THREE.InstancedMesh(
-    new THREE.BoxGeometry(1, WALL_HEIGHT, 1),
-    wallSurface,
-    MOST_WALLS,
-  );
+  const block = new THREE.BoxGeometry(1, WALL_HEIGHT, 1);
+  const blocks = new THREE.InstancedMesh(block, wallSurface, MOST_WALLS);
   blocks.frustumCulled = false;
   scene.add(blocks);
   const edges = new THREE.LineSegments(
@@ -229,20 +282,34 @@ export function createRenderer(
   );
   scene.add(edges);
 
-  // The walls are placed again when the camera enters another cell or the maze changes.
+  // The walls are placed again when the camera enters another cell or the maze changes; each
+  // is found by its cell in the maze, for the see-through walls.
   let placedFor = "";
   let placedMaze: Grid | undefined;
-  function placeWalls(maze: Grid, view: CameraView): void {
+  let walls: Point[] = [];
+  const wallIndex = new Map<string, number>();
+  // The blocks taken out for see-through walls, by index; all are put back when placed again.
+  let hidden: number[] = [];
+  const placeBlock = (i: number): void => {
+    const { x, y } = walls[i];
+    blocks.setMatrixAt(
+      i,
+      new THREE.Matrix4().makeTranslation(x + 0.5, WALL_HEIGHT / 2, y + 0.5),
+    );
+  };
+  function placeWalls(maze: Grid, view: Point): void {
     const cell = `${Math.floor(view.x)},${Math.floor(view.y)}`;
     if (cell === placedFor && maze === placedMaze) return;
     placedFor = cell;
     placedMaze = maze;
-    const walls = wallsNear(maze, view);
-    const matrix = new THREE.Matrix4();
+    walls = wallsNear(maze, view);
+    wallIndex.clear();
+    hidden = [];
     const points = new Float32Array(walls.length * EDGES.length);
     walls.forEach(({ x, y }, i) => {
-      matrix.makeTranslation(x + 0.5, WALL_HEIGHT / 2, y + 0.5);
-      blocks.setMatrixAt(i, matrix);
+      const at = wrap(maze, { x, y });
+      wallIndex.set(`${at.x},${at.y}`, i);
+      placeBlock(i);
       for (let j = 0; j < EDGES.length; j += 3) {
         points[i * EDGES.length + j] = EDGES[j] + x + 0.5;
         points[i * EDGES.length + j + 1] = EDGES[j + 1] + WALL_HEIGHT / 2;
@@ -258,10 +325,39 @@ export function createRenderer(
     );
   }
 
+  // Spec 3D-6, Death and respawn view, and 3D-10, Look: a see-through wall is taken out of the
+  // blocks and drawn on its own at its opacity, writing no depth; its edges stay solid.
+  const seeThrough = new THREE.Group();
+  scene.add(seeThrough);
+  const noBlock = new THREE.Matrix4().makeScale(0, 0, 0);
+  function placeSeeThrough(fades: readonly Fade[], opacity: number): void {
+    for (const part of seeThrough.children) {
+      ((part as THREE.Mesh).material as THREE.Material).dispose();
+    }
+    seeThrough.clear();
+    for (const i of hidden) placeBlock(i);
+    const changed = hidden.length > 0 || fades.length > 0;
+    hidden = [];
+    for (const fade of fades) {
+      const i = wallIndex.get(`${fade.x},${fade.y}`);
+      if (i === undefined) continue;
+      hidden.push(i);
+      blocks.setMatrixAt(i, noBlock);
+      const surface = wallSurface.clone();
+      surface.transparent = true;
+      surface.depthWrite = false;
+      surface.opacity = Math.min(opacity, fade.opacity);
+      const mesh = new THREE.Mesh(block, surface);
+      mesh.position.set(walls[i].x + 0.5, WALL_HEIGHT / 2, walls[i].y + 0.5);
+      seeThrough.add(mesh);
+    }
+    if (changed) blocks.instanceMatrix.needsUpdate = true;
+  }
+
   // The figures' models, kept by kind and used again from frame to frame; those not used in a
   // frame are hidden.
   const models = new Map<string, THREE.Object3D[]>();
-  function placeFigures(maze: Grid, view: CameraView, game?: GameFrame): void {
+  function placeFigures(maze: Grid, view: Point, game?: GameFrame): void {
     for (const list of models.values()) {
       for (const model of list) model.visible = false;
     }
@@ -347,7 +443,7 @@ export function createRenderer(
   // few are drawn at once, so they are not culled by distance, and the fog hides those far off.
   const effects = new THREE.Group();
   scene.add(effects);
-  function placeEffects(maze: Grid, view: CameraView, game?: GameFrame): void {
+  function placeEffects(maze: Grid, view: Point, game?: GameFrame): void {
     for (const part of effects.children) dispose(part);
     effects.clear();
     if (game === undefined) return;
@@ -401,6 +497,40 @@ export function createRenderer(
     }
   }
 
+  // Spec 3D-6, Dissolve: the model's cubes, made once each and used again.
+  const pieces = new Map<string, Piece>();
+  function placeModel(maze: Grid, view: DeathFrame): void {
+    for (const { piece } of pieces.values()) piece.visible = false;
+    if (view.cubes.length === 0) return;
+    const centre = nearest(maze, view.camera, view.model);
+    const heading = (view.model.heading * Math.PI) / 180;
+    const [c, s] = [Math.cos(heading), Math.sin(heading)];
+    for (const cube of view.cubes) {
+      if (cube.scale === 0) continue;
+      const key = `${cube.across} ${cube.along} ${cube.height}`;
+      let made = pieces.get(key);
+      if (made === undefined) {
+        made = modelPiece(cube);
+        pieces.set(key, made);
+        scene.add(made.piece);
+      }
+      const { piece, materials, local, planes } = made;
+      piece.visible = true;
+      piece.position.set(
+        centre.x + cube.along * c - cube.across * s,
+        cube.height,
+        centre.y + cube.along * s + cube.across * c,
+      );
+      piece.rotation.y = -heading;
+      piece.scale.setScalar(cube.scale);
+      piece.updateMatrixWorld();
+      local.forEach((plane, i) =>
+        planes[i].copy(plane).applyMatrix4(piece.matrixWorld),
+      );
+      for (const material of materials) material.opacity = cube.opacity;
+    }
+  }
+
   return (maze, view, game) => {
     const width = canvas.clientWidth;
     const height = canvas.clientHeight;
@@ -412,16 +542,13 @@ export function createRenderer(
       camera.updateProjectionMatrix();
     }
     // The camera is placed first, as the plasma's halos turn to face it.
-    const heading = (view.heading * Math.PI) / 180;
-    camera.position.set(view.x, view.height, view.y);
-    camera.lookAt(
-      view.x + Math.cos(heading),
-      view.height,
-      view.y + Math.sin(heading),
-    );
-    placeWalls(maze, view);
-    placeFigures(maze, view, game);
-    placeEffects(maze, view, game);
+    const { camera: eye, target } = view;
+    camera.position.set(eye.x, eye.height, eye.y);
+    camera.lookAt(target.x, target.height, target.y);
+    placeWalls(maze, eye);
+    placeFigures(maze, eye, game);
+    placeEffects(maze, eye, game);
+    placeModel(maze, view);
     edges.material.color.setHex(wallEdgeColour(game?.current.skill));
     // Spec 3D-10, Look: see-through walls write no depth, so that the walls behind them show too;
     // the edges stay solid.
@@ -432,6 +559,7 @@ export function createRenderer(
       wallSurface.needsUpdate = true;
     }
     wallSurface.opacity = opacity;
+    placeSeeThrough(game?.seeThrough ?? [], opacity);
     renderer.render(scene, camera);
   };
 }
