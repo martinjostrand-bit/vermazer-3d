@@ -23,7 +23,7 @@ const MODELS: readonly [name: string, make: () => THREE.Object3D][] = [
   ["nest, 5–9 hits", () => nestModel(5)],
   ["nest, 10–14 hits", () => nestModel(10)],
   ["nest, 15–19 hits", () => nestModel(15)],
-  ["Vermazer's shot, star", () => vermazerShotModel(1)],
+  ["Vermazer's shot, spiked sphere", () => vermazerShotModel(1)],
   ["Vermazer's shot, sphere", () => vermazerShotModel(2)],
   ["Mazerat's shot", () => mazeratShotModel(1, 0)],
 ];
