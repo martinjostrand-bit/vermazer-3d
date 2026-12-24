@@ -6,6 +6,10 @@ import {
   burstSwellModel,
   explosionParts,
   flashModel,
+  glowModel,
+  mazeratExplosionParts,
+  plasmaMaterial,
+  wallBlastParts,
   wallEdgeColour,
   type Cube,
   type Drop,
@@ -80,8 +84,9 @@ export interface Effect extends Point {
 
 // A game's frame: its figures as drawn `alpha` of a tick after the tick that made `current`,
 // `previous` being the state one tick before it (3D-6, Motion), at frame time `ms`, with the
-// explosions of its destroyed nests and the bursts of its ghosts going (dx, dy) (3D-6, Effects),
-// whether X-ray is on and the wall surfaces' opacity (3D-10).
+// explosions of its destroyed nests, the bursts of its ghosts going (dx, dy), the wall blasts at
+// its shots' wall contacts facing (dx, dy) and the explosions of its Mazerats at their face halves
+// (3D-6, Effects), whether X-ray is on and the wall surfaces' opacity (3D-10).
 export interface GameFrame {
   readonly previous: GameState;
   readonly current: GameState;
@@ -89,6 +94,8 @@ export interface GameFrame {
   readonly ms: number;
   readonly explosions: readonly Effect[];
   readonly bursts: readonly (Effect & { dx: number; dy: number })[];
+  readonly wallBlasts: readonly (Effect & { dx: number; dy: number })[];
+  readonly mazeratExplosions: readonly Effect[];
   readonly xray: boolean;
   readonly wallOpacity: number;
 }
@@ -112,14 +119,18 @@ function fading(colour: number, opacity: number): THREE.MeshLambertMaterial {
 }
 
 // A flat ring on the floor about (x, z), pulled in front of the floor it lies on.
-function ringMesh(ring: Ring, x: number, z: number): THREE.Mesh {
+function ringMesh(
+  ring: Ring,
+  x: number,
+  z: number,
+  material: THREE.Material = fading(ring.colour, ring.opacity),
+): THREE.Mesh {
   const geometry = new THREE.RingGeometry(
     ring.radius - ring.width / 2,
     ring.radius + ring.width / 2,
     64,
   );
   geometry.rotateX(-Math.PI / 2);
-  const material = fading(ring.colour, ring.opacity);
   material.polygonOffset = true;
   material.polygonOffsetFactor = -1;
   material.polygonOffsetUnits = -1;
@@ -146,6 +157,19 @@ function dropMesh(drop: Drop, x: number, z: number): THREE.Mesh {
   );
   mesh.position.set(x + drop.x, drop.height, z + drop.y);
   return mesh;
+}
+
+// Spec 3D-6, Plasma: a glowing sphere about (x, z) with its halo turned to face `camera`.
+function glowMesh(
+  glow: Drop,
+  x: number,
+  z: number,
+  camera: THREE.Camera,
+): THREE.Object3D {
+  const model = glowModel(glow.radius, glow.colour, glow.opacity);
+  model.position.set(x + glow.x, glow.height, z + glow.y);
+  model.getObjectByName("halo")?.quaternion.copy(camera.quaternion);
+  return model;
 }
 
 // Frees the GPU memory of an effect's parts, which are made again each frame.
@@ -356,6 +380,25 @@ export function createRenderer(
         effects.add(dropMesh(drop, at.x + 1, at.y + 1));
       }
     }
+    for (const blast of game.wallBlasts) {
+      const parts = wallBlastParts(game.ms - blast.start, blast.dx, blast.dy);
+      if (parts === undefined) continue;
+      const at = nearest(maze, view, blast);
+      for (const glow of [parts.glow, ...parts.sparks]) {
+        effects.add(glowMesh(glow, at.x, at.y, camera));
+      }
+    }
+    for (const explosion of game.mazeratExplosions) {
+      const parts = mazeratExplosionParts(game.ms - explosion.start);
+      if (parts === undefined) continue;
+      const at = nearest(maze, view, explosion);
+      const [x, z] = [at.x + 1, at.y + 1];
+      const { colour, opacity } = parts.ring;
+      effects.add(ringMesh(parts.ring, x, z, plasmaMaterial(colour, opacity)));
+      for (const glow of [parts.glow, ...parts.spheres]) {
+        effects.add(glowMesh(glow, x, z, camera));
+      }
+    }
   }
 
   return (maze, view, game) => {
@@ -368,6 +411,14 @@ export function createRenderer(
       camera.fov = verticalFov(camera.aspect);
       camera.updateProjectionMatrix();
     }
+    // The camera is placed first, as the plasma's halos turn to face it.
+    const heading = (view.heading * Math.PI) / 180;
+    camera.position.set(view.x, view.height, view.y);
+    camera.lookAt(
+      view.x + Math.cos(heading),
+      view.height,
+      view.y + Math.sin(heading),
+    );
     placeWalls(maze, view);
     placeFigures(maze, view, game);
     placeEffects(maze, view, game);
@@ -381,13 +432,6 @@ export function createRenderer(
       wallSurface.needsUpdate = true;
     }
     wallSurface.opacity = opacity;
-    const heading = (view.heading * Math.PI) / 180;
-    camera.position.set(view.x, view.height, view.y);
-    camera.lookAt(
-      view.x + Math.cos(heading),
-      view.height,
-      view.y + Math.sin(heading),
-    );
     renderer.render(scene, camera);
   };
 }

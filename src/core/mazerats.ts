@@ -67,6 +67,14 @@ export function facesRight(mazerat: { readonly dx: number }): boolean {
   return mazerat.dx < 0;
 }
 
+// Spec 2.4: the top-left cell of a Mazerat's face half, 2 x 2 cells.
+export function faceHalf(maze: Grid, mazerat: Mazerat): Point {
+  return wrap(maze, {
+    x: mazerat.x + (facesRight(mazerat) ? MAZERAT_W / 2 : 0),
+    y: mazerat.y,
+  });
+}
+
 // Spec 2.4: a new Mazerat at `at` draws its direction, then its turning sense. Its wait runs
 // out in the tick it appears, so it takes its first step on the next tick. `id` is its
 // identity (3).

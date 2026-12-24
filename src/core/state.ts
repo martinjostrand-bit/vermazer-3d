@@ -25,6 +25,7 @@ import {
   shotBox,
   stepsOn,
   type Shot,
+  type WallContact,
 } from "./shots";
 import { GHOST_POINTS, NEST_POINTS, levelBonus, MAZERAT_POINTS } from "./score";
 import {
@@ -37,6 +38,7 @@ import {
   startLives,
 } from "./skill";
 import {
+  faceHalf,
   facesRight,
   MAZERAT_H,
   MAZERAT_W,
@@ -142,6 +144,12 @@ export interface GameState {
   /** Spec 3: the positions of the ghosts that burst on this tick, for drawing their bursts. The
    * rules never read it. */
   readonly bursts: readonly Point[];
+  /** Spec 3D-6: where the Vermazer's shots were blocked by walls on this tick, for drawing their
+   * wall blasts. The rules never read it. */
+  readonly wallContacts: readonly WallContact[];
+  /** Spec 3D-6: the face halves of the Mazerats killed by shots on this tick, leaving no ghost,
+   * for drawing their explosions. The rules never read it. */
+  readonly mazeratsKilled: readonly Point[];
 }
 
 // Spec 2.3 and 2.6: a new game at a skill level such as "A1"; anything other than a letter
@@ -192,6 +200,8 @@ export function createGame(
     nextId: 0,
     shotsFired: 0,
     bursts: [],
+    wallContacts: [],
+    mazeratsKilled: [],
   };
 }
 
@@ -211,10 +221,12 @@ export function createGame(
 // and move (3D-3), except while fast is held. A new shot stays where it appears until the next
 // tick. The steps of the Mazerats, ghosts and Mazerats' shots are kept for drawing them (3D-6);
 // each new Mazerat and ghost gets its own identity. The position of a ghost that bursts is kept
-// for drawing it. Spec 2.7: the Vermazer's shots score their kills, and on the tick the last
-// nest, Mazerat and ghost go, the level is cleared and the bonus added. Spec 2.2: the game is
-// over at the end of the 120th tick after the last death, unless the level is cleared on or
-// before it. A game that is won or over is returned unchanged.
+// for drawing it, and so are the wall contacts of the Vermazer's shots and the face halves of the
+// Mazerats killed by shots, except those that leave a ghost (3D-6, Plasma). Spec 2.7: the
+// Vermazer's shots score their kills, and on the tick the last nest, Mazerat and ghost go, the
+// level is cleared and the bonus added. Spec 2.2: the game is over at the end of the 120th tick
+// after the last death, unless the level is cleared on or before it. A game that is won or over
+// is returned unchanged.
 export function step(state: GameState, input: InputState): GameState {
   if (state.cleared || state.gameOver) return state;
   const { maze } = state;
@@ -273,15 +285,14 @@ export function step(state: GameState, input: InputState): GameState {
     by.includes(firstGhost + i);
   // Spec 2.4: the ghost of each Mazerat hit only on its spear half, in the Mazerats' order, after
   // the ghosts already there. Spec 3: new ghosts, then new Mazerats, get the next identities.
-  const newGhosts = ghostsOn
-    ? state.mazerats
-        .filter((s, i) => {
-          const face = firstMazerat + 2 * i + (facesRight(s) ? 1 : 0);
-          const spear = facesRight(s) ? face - 1 : face + 1;
-          return hits.includes(spear) && !hits.includes(face);
-        })
-        .map((s, i) => ghostFrom(maze, s, state.nextId + i))
-    : [];
+  const leavesGhost = (s: Mazerat, i: number): boolean => {
+    const face = firstMazerat + 2 * i + (facesRight(s) ? 1 : 0);
+    const spear = facesRight(s) ? face - 1 : face + 1;
+    return ghostsOn && hits.includes(spear) && !hits.includes(face);
+  };
+  const newGhosts = state.mazerats
+    .filter(leavesGhost)
+    .map((s, i) => ghostFrom(maze, s, state.nextId + i));
   const survivors = state.mazerats.filter((_, i) => !mazeratHit(i));
   const slides = state.motion.mazerats.filter((_, i) => !mazeratHit(i));
   const ghosts = [...state.ghosts.filter((_, i) => !ghostHit(i)), ...newGhosts];
@@ -418,6 +429,10 @@ export function step(state: GameState, input: InputState): GameState {
     bursts: ghosts
       .filter((_, i) => i === stepped.burst)
       .map(({ x, y }) => ({ x, y })),
+    wallContacts: flying.contacts,
+    mazeratsKilled: state.mazerats
+      .filter((s, i) => mazeratHit(i) && !leavesGhost(s, i))
+      .map((s) => faceHalf(maze, s)),
   };
   if (shot === undefined) {
     return {
