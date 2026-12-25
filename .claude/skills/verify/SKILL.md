@@ -16,13 +16,13 @@ Do these steps exactly. You run the verification; you do not perform it, fix any
    { git rev-parse HEAD; git status --porcelain; git diff HEAD; git ls-files --others --exclude-standard -z | xargs -0 -r sha256sum; } 2>/dev/null | sha256sum
    ```
 
-2. Check whether the change touches the game logic:
+2. Check whether the change, or an earlier commit on this branch, touches the game logic:
 
    ```bash
-   git status --porcelain -- src/core
+   git status --porcelain -- src/core; git diff --name-only origin/main...HEAD -- src/core
    ```
 
-3. Start the `verifier` agent in the foreground.
+3. Start the `verifier` agent and wait for its final report. It may run in the background, and an interim notice is not its report.
    - The prompt is only `Verify work package <WP>.`, or `Verify the current change.` if there is no work package. Add nothing else: no reasoning, summary, test results or hints.
    - If step 2 printed anything, set `effort` to `xhigh`. Otherwise leave it out.
 

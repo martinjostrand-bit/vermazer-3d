@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.0 – unreleased – M3b, Look and feel
+## 0.5.0 – 2026-12-25 – M3b, Look and feel
 
 - The floor has a faint grid along the cell edges in the wall-edge blue, stronger every 4 cells, and the sky a still field of 400 stars, so speed and turning read in first person.
 - The Vermazer's blue shot is a spiked sphere, and the yellow sphere shot is smaller.
@@ -9,13 +9,13 @@
 - On a death the camera glides out behind and above the Vermazer, which dissolves into cubes and builds up again where it respawns, with the walls in between see-through, before the camera glides back into first person. The view is slow enough to follow: 1.2 s to glide out and dissolve, and 1.4 s to build up and glide back.
 - From M4: a status line in the top-left corner shows the score, lives, skill level, nests and enemies left (the HUD), a red death flash along the screen's edge shows where the kill came from, and at the letters A to E the maze guide marks the doorway toward the nearest nest with a glowing strip on the floor.
 
-## 0.4.0 – unreleased – M3, Radar and X-ray
+## 0.4.0 – 2026-12-25 – M3, Radar and X-ray
 
 - A heading-up radar in the top-right corner shows nests, Mazerats in groups, close threats alone, and ghosts within 40 cells, and no walls or shots.
 - Holding the right mouse button or X turns on X-ray: wall surfaces fade to see-through over 200 ms with their edges solid, and Mazerats, ghosts and nests show on top of the walls.
 - X-ray uses energy, shown by a meter under the radar: 5 s of use from full, 15 s to refill from empty, a new press needed after it runs out, and full at each game start.
 
-## 0.3.0 – unreleased – M2, Creatures and shooting
+## 0.3.0 – 2026-12-24 – M2, Creatures and shooting
 
 - Games have nests, Mazerats and ghosts again, drawn as low-poly models that slide between steps; `?preview=models` shows every model.
 - The Vermazer fires free-aim shots along its heading, which bounce off walls like mirrors at the letters with bouncing shots, and stop within 10° of head-on.
