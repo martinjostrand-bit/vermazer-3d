@@ -12,6 +12,8 @@ export default defineConfig({
   build: { chunkSizeWarningLimit: 600 },
   test: {
     include: ["tests/unit/**/*.test.ts", "tests/sim/**/*.test.ts"],
+    // The long simulations near the default 5 s fail now and then under full-suite load.
+    testTimeout: 15000,
     coverage: {
       provider: "v8",
       include: ["src/**"],
