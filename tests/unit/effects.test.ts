@@ -52,8 +52,8 @@ import { ghostModel } from "../../src/render/models";
 //     angle 36°·k, k = 0 to 9, clockwise from the right (east), at 0.6 + 1.8·(1 − (1 − v)²) from
 //     the centre; none before 120 ms.
 // - `burstSwellModel(dx, dy, scale)`: the swell, the ghost's model of 3D-6 (`ghostModel(dx, dy)`
-//   in `src/render/models.ts`) scaled by `scale` about the centre of its base, so that it stays on
-//   the floor and centred on its 2 x 2 cells. Like the models, it is in the ghost's own
+//   in `src/render/models.ts`) with its eyes open, scaled by `scale` about the centre of its base,
+//   so that it stays on the floor and centred on its 2 x 2 cells. Like the models, it is in the ghost's own
 //   coordinates, the top-left corner of its footprint at the origin, map cells (x, y) as world
 //   (x, z), world y up, the floor at y = 0.
 // - `wallEdgeColour(skill?)`: the colour wall edges are drawn in for a game at `skill`, such as
@@ -445,6 +445,31 @@ function boundsOf(model: THREE.Object3D): THREE.Box3 {
   return new THREE.Box3().setFromObject(model, true);
 }
 
+// The vertices in world space of the visible meshes of `model` whose visible material is
+// `colour`.
+function visiblePoints(model: THREE.Object3D, colour: number): THREE.Vector3[] {
+  model.updateMatrixWorld(true);
+  const points: THREE.Vector3[] = [];
+  model.traverseVisible((object) => {
+    if (!(object instanceof THREE.Mesh)) return;
+    const material = object.material as THREE.Material & {
+      color?: THREE.Color;
+    };
+    if (!material.visible || material.color?.getHex() !== colour) return;
+    const position = (object.geometry as THREE.BufferGeometry).getAttribute(
+      "position",
+    );
+    for (let i = 0; i < position.count; i++) {
+      points.push(
+        new THREE.Vector3()
+          .fromBufferAttribute(position, i)
+          .applyMatrix4(object.matrixWorld),
+      );
+    }
+  });
+  return points;
+}
+
 describe("3D-6 Effects: the nest explosion's flash is drawn from both sides", () => {
   it.each([1.5, 0.75, 0.2])(
     "a flash of radius %s is a sphere of that radius about its origin",
@@ -539,13 +564,54 @@ describe("3D-6 Effects: the ghost burst's swell is scaled about the centre of it
     },
   );
 
-  it("is 2 cells tall at scale 1 and 2.8 tall at scale 1.4", () => {
-    expect(boundsOf(effects.burstSwellModel(1, 0, 1)).max.y).toBeCloseTo(2, 6);
+  // 6.3 rule 2, WP 15f: the ghost's head is 1.8 cells tall (3D-6), no longer the sphere head of
+  // WP 15b, 2 tall.
+  it("is 1.8 cells tall at scale 1 and 2.52 tall at scale 1.4", () => {
+    expect(boundsOf(effects.burstSwellModel(1, 0, 1)).max.y).toBeCloseTo(
+      1.8,
+      6,
+    );
     expect(boundsOf(effects.burstSwellModel(1, 0, 1.4)).max.y).toBeCloseTo(
-      2.8,
+      2.52,
       6,
     );
   });
+
+  // Spec 3D-6, Ghost burst: the swell of the ghost's model with its eyes open (WP 15f). On the
+  // head of 3, 1.8 cells tall, the eyes reach from 0.8 to 1.24 cells above the floor and the
+  // glints from 0.88 to 1 (sprite y 50 to 28, and 46 to 40), all above the mouth's top, 0.64
+  // (y 58); the swell scales those heights by its scale.
+  it.each(SCALES)(
+    "at scale %s shows the ghost's eyes open: its eyes and glints are drawn",
+    (scale) => {
+      for (const [dx, dy] of DIRECTIONS) {
+        const swell = effects.burstSwellModel(dx, dy, scale);
+        const glints = visiblePoints(swell, 0xb8ffc8);
+        const eyes = visiblePoints(swell, 0x05070d).filter(
+          (p) => p.y > 0.7 * scale,
+        );
+        const what = `facing (${dx}, ${dy})`;
+        expect(glints.length, `${what}: glints`).toBeGreaterThan(0);
+        for (const p of glints) {
+          expect(p.y, `${what}: a glint's height`).toBeGreaterThanOrEqual(
+            0.88 * scale - 1e-6,
+          );
+          expect(p.y, `${what}: a glint's height`).toBeLessThanOrEqual(
+            1 * scale + 1e-6,
+          );
+        }
+        expect(eyes.length, `${what}: eyes`).toBeGreaterThan(0);
+        expect(
+          Math.max(...eyes.map((p) => p.y)),
+          `${what}: the eyes' top`,
+        ).toBeCloseTo(1.24 * scale, 6);
+        expect(
+          Math.min(...eyes.map((p) => p.y)),
+          `${what}: the eyes' bottom`,
+        ).toBeCloseTo(0.8 * scale, 6);
+      }
+    },
+  );
 
   it("keeps the ghost's look: #3ddc5a among its colours, at opacity 0.6", () => {
     const materials = materialsOf(effects.burstSwellModel(0, 1, 1.2));

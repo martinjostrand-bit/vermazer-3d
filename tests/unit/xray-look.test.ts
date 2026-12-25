@@ -5,7 +5,8 @@ import { radarSize } from "../../src/render/radar";
 // Namespace import, so that a missing export fails these tests one by one.
 import * as xray from "../../src/render/xray";
 
-// Spec 3D-10 (X-ray walls: Look, Through walls, Meter), 3D-11 (Tests) and 3D-12.1 WP 15: how
+// Spec 3D-10 (X-ray walls: Look, Through walls, Meter), 3D-11 (Tests) and 3D-12.1 WP 15 and
+// WP 15f: how
 // X-ray looks, from functions in `src/render/xray.ts`. The drawing itself (the walls' fade on
 // screen, their solid edges, shots not drawn through walls) is checked in the play check (6.4),
 // not here.
@@ -24,7 +25,12 @@ import * as xray from "../../src/render/xray";
 //   `src/render/models.ts` through the walls while X-ray is on: the same shapes in the same
 //   places, each in its own palette colour, unlit (`MeshBasicMaterial` or `LineBasicMaterial`),
 //   at opacity 0.6 (transparent), and on top of the walls (not depth-tested). It leaves the model
-//   it is given as it was.
+//   it is given as it was. A Mazerat's or ghost's copy has its eyes and mouth as its model has them
+//   on that tick (3D-10, from WP 15f): the copy of `mazeratModel(dx, dy, { eyesShut, mouthOpen })`
+//   or `ghostModel(dx, dy, { eyesShut })` (tests/unit/models.test.ts) draws them so. On the head of
+//   3, 1.8 cells tall, the eyes (#05070d) reach from 0.8 to 1.24 cells above the floor, the glints
+//   (#b8ffc8) from 0.88 to 1, and the mouth (#05070d) from 0.64 down to 0.32 shut or 0.2 open, with
+//   the lower teeth (#e8eef5) down to 0.32 or 0.2.
 
 const DIGITS = 9; // digits for toBeCloseTo
 
@@ -255,4 +261,144 @@ describe("3D-10 Through walls: Mazerats, ghosts and nests drawn unlit at opacity
       expect(before.some((b) => b.type === "MeshLambertMaterial")).toBe(true);
     },
   );
+});
+
+// The vertices in world space of the visible meshes of `model` drawn in `colour`.
+function pointsIn(model: THREE.Object3D, colour: number): THREE.Vector3[] {
+  model.updateMatrixWorld(true);
+  const points: THREE.Vector3[] = [];
+  model.traverseVisible((object) => {
+    if (!(object instanceof THREE.Mesh)) return;
+    const material = object.material as THREE.Material & {
+      color?: THREE.Color;
+    };
+    if (!material.visible || material.color?.getHex() !== colour) return;
+    const position = (object.geometry as THREE.BufferGeometry).getAttribute(
+      "position",
+    );
+    for (let i = 0; i < position.count; i++) {
+      points.push(
+        new THREE.Vector3()
+          .fromBufferAttribute(position, i)
+          .applyMatrix4(object.matrixWorld),
+      );
+    }
+  });
+  return points;
+}
+
+const DARK = 0x05070d;
+const GLINT = 0xb8ffc8;
+const TEETH = 0xe8eef5;
+
+// How the face of `model` is drawn, from the heights of its parts.
+function faceOf(model: THREE.Object3D): {
+  eyes: boolean;
+  glints: boolean;
+  mouthBottom: number;
+  teethBottom: number;
+} {
+  const dark = pointsIn(model, DARK).map((p) => p.y);
+  return {
+    eyes: dark.some((y) => y > 0.7),
+    glints: pointsIn(model, GLINT).length > 0,
+    mouthBottom: Math.min(...dark),
+    teethBottom: Math.min(...pointsIn(model, TEETH).map((p) => p.y)),
+  };
+}
+
+const SHUT_BOTTOM = 0.32;
+const OPEN_BOTTOM = 0.2;
+
+describe("3D-10 Through walls: each copy with its figure's eyes and mouth as they are drawn on that tick", () => {
+  const MAZERATS: readonly [string, number, number][] = [
+    ["right", 1, 0],
+    ["down-left", -1, 1],
+    ["up", 0, -1],
+  ];
+
+  it.each(MAZERATS)(
+    "a Mazerat going %s with its eyes shut and its mouth open is drawn so through the walls",
+    (_name, dx, dy) => {
+      const face = faceOf(
+        xray.throughWalls(
+          mazeratModel(dx, dy, { eyesShut: true, mouthOpen: true }),
+        ),
+      );
+      expect(face.eyes, "eyes").toBe(false);
+      expect(face.glints, "glints").toBe(false);
+      expect(face.mouthBottom, "the mouth's bottom edge").toBeCloseTo(
+        OPEN_BOTTOM,
+        6,
+      );
+      expect(face.teethBottom, "the lower teeth").toBeCloseTo(OPEN_BOTTOM, 6);
+    },
+  );
+
+  it.each(MAZERATS)(
+    "a Mazerat going %s with its eyes open and its mouth shut is drawn so through the walls",
+    (_name, dx, dy) => {
+      const face = faceOf(
+        xray.throughWalls(
+          mazeratModel(dx, dy, { eyesShut: false, mouthOpen: false }),
+        ),
+      );
+      expect(face.eyes, "eyes").toBe(true);
+      expect(face.glints, "glints").toBe(true);
+      expect(face.mouthBottom, "the mouth's bottom edge").toBeCloseTo(
+        SHUT_BOTTOM,
+        6,
+      );
+      expect(face.teethBottom, "the lower teeth").toBeCloseTo(SHUT_BOTTOM, 6);
+    },
+  );
+
+  it.each(MAZERATS)(
+    "a Mazerat going %s with its eyes shut and its mouth shut, or open eyes and an open mouth, is drawn so",
+    (_name, dx, dy) => {
+      const shut = faceOf(
+        xray.throughWalls(
+          mazeratModel(dx, dy, { eyesShut: true, mouthOpen: false }),
+        ),
+      );
+      expect(shut.eyes).toBe(false);
+      expect(shut.glints).toBe(false);
+      expect(shut.mouthBottom).toBeCloseTo(SHUT_BOTTOM, 6);
+      const open = faceOf(
+        xray.throughWalls(
+          mazeratModel(dx, dy, { eyesShut: false, mouthOpen: true }),
+        ),
+      );
+      expect(open.eyes).toBe(true);
+      expect(open.glints).toBe(true);
+      expect(open.mouthBottom).toBeCloseTo(OPEN_BOTTOM, 6);
+    },
+  );
+
+  it("a ghost with its eyes shut is drawn so through the walls, and with them open too", () => {
+    const shut = faceOf(
+      xray.throughWalls(ghostModel(0, -1, { eyesShut: true })),
+    );
+    expect(shut.eyes).toBe(false);
+    expect(shut.glints).toBe(false);
+    expect(shut.mouthBottom).toBeCloseTo(SHUT_BOTTOM, 6);
+    const open = faceOf(
+      xray.throughWalls(ghostModel(0, -1, { eyesShut: false })),
+    );
+    expect(open.eyes).toBe(true);
+    expect(open.glints).toBe(true);
+  });
+
+  it("the copy's face is the model's, and the model's own face is left as it was", () => {
+    const model = mazeratModel(1, 0, { eyesShut: true, mouthOpen: true });
+    const before = faceOf(model);
+    expect(before.eyes, "guard: the model's eyes are shut").toBe(false);
+    expect(before.mouthBottom, "guard: its mouth is open").toBeCloseTo(
+      OPEN_BOTTOM,
+      6,
+    );
+    const copy = faceOf(xray.throughWalls(model));
+    expect(copy).toEqual(before);
+    expect(faceOf(model)).toEqual(before);
+  });
 });
