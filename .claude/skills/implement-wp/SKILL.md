@@ -7,7 +7,7 @@ disable-model-invocation: true
 effort: high
 ---
 
-Implement work package $wp from 3D-12.1 of `SPEC.md`. Handle only this work package. `$wp` is two digits, for example `04`.
+Implement work package $wp from 3D-12.1 of `SPEC.md`. Handle only this work package. `$wp` is two digits with an optional letter, for example `04` or `15f`.
 
 ## Before starting
 

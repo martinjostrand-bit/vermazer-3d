@@ -10,8 +10,8 @@ You review sections of `SPEC.md`. You report and do not change anything. If you 
 Check each section for:
 
 - **Ambiguity:** two readers could build different things. Look for vague words such as "fast", "some" or "short".
-- **Testability:** a test or direct check could show that it passes or fails. Rules marked _(verify)_ are open until confirmed (section 10).
-- **Conflicts:** with other sections, the decisions log (11), the rules in 8, or the current code.
+- **Testability:** a test or direct check could show that it passes or fails. Rules marked _(verify)_ are open until confirmed (3D-13).
+- **Conflicts:** with other sections, the decisions log (3D-14), the rules in 8, or the current code.
 - **Completeness:** missing limits, defaults, edge cases or affected places, such as a letter feature that also changes the 6.2 invariants.
 - **Traceability:** a work package in 3D-12.1 covers it, and its "Tests written first" column or 6.2 checks it.
 

@@ -24,7 +24,7 @@ Publish a release according to spec 5.5. A release is public, so get Martin's co
    gh run view <id> --json jobs --jq '.jobs[] | "\(.name) \(.conclusion)"'
    ```
 
-3. Read the version from `package.json`. Compare it with the latest tag from `git tag --list 'v*'`. Check that the tag doesn't exist yet, that each of MAJOR, MINOR and PATCH went up at most once, and that `CHANGELOG.md` has a section for this version.
+3. Read the version from `package.json`. Compare it with the latest tag from `git tag --list 'v*'`. Check that the tag doesn't exist yet, that each of MAJOR, MINOR and PATCH went up at most once, and that `CHANGELOG.md` has a section for this version whose heading has the release date, not "unreleased". If the date is missing, stop: it is added through a PR first.
 4. Show Martin the version, the commit and the changelog section, and ask for confirmation.
 5. Tag and push. The tag starts a "Build, check & deploy" run whose `deploy` job waits for Martin's approval (spec 7):
 
