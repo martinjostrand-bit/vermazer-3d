@@ -81,7 +81,7 @@ function stateAt(ticks: number, tick: Tick, from: GameState = GAME): GameState {
     mazerats: (tick.mazerats ?? []).map(mazerat),
     ghosts: (tick.ghosts ?? []).map(ghost),
     mazeratsFired: [...(tick.fired ?? [])],
-  } as GameState;
+  };
 }
 
 // What a watched figure's face was after each tick from `first` on: its eyes shut, its mouth
