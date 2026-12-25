@@ -7,8 +7,9 @@ import * as effects from "../../src/render/effects";
 import { cameraView, type CameraView } from "../../src/render/view";
 
 // Spec 3D-6 (Camera; Figures: Vermazer; Effects: Death and respawn view), 3 (design principles 5
-// and 6), 3D-10 (Look), 3D-12 (Interim behaviour: until WP 15d), 3D-14 (Dec 23, 2026) and
-// 3D-12.1 WP 15d: the death and respawn view, which replaces WP 13's cover, from pure functions
+// and 6), 3D-10 (Look), 3D-12 (Interim behaviour: until WP 15d and until WP 15f), 3D-14 (Dec 23
+// and Dec 25, 2026) and 3D-12.1 WP 15d and WP 15f: the death and respawn view, which replaces
+// WP 13's cover, from pure functions
 // in `src/render/effects.ts`. The drawing itself (the model cut into its cubes, the field of view,
 // the walls' solid edges) is checked in the play check (6.4), not here; the model is tested in
 // tests/unit/vermazer-model.test.ts.
@@ -23,8 +24,8 @@ import { cameraView, type CameraView } from "../../src/render/view";
 //   states before and after the ticks run for that frame (the same state when no tick ran, as
 //   while paused), or `undefined` for both while no game is shown (the splash), and a source of
 //   random numbers from 0 (included) to 1 (excluded) for the cubes' start times, never the game's
-//   PRNG (3, design principle 5): a dissolve's start s is 400·random() ms and a build-up's
-//   250·random() ms. The tests give it constant sources, so that every cube gets the same start,
+//   PRNG (3, design principle 5): a dissolve's start s is 800·random() ms and a build-up's
+//   500·random() ms. The tests give it constant sources, so that every cube gets the same start,
 //   or a varying one where only that the starts differ matters.
 //   - A death is a frame whose ticks hold one: the Vermazer loses a life (2.2: every death costs
 //     one, `lives` going down; it goes out of play, `respawn` 120). A respawn is a frame on which
@@ -73,6 +74,13 @@ import { cameraView, type CameraView } from "../../src/render/view";
 //   this frame (from `wallsBetween`, `[]` in first person). Each near cell fades linearly toward
 //   0.25 and every other back toward 1, a whole fade taking 200 ms, as X-ray draws walls (3D-10,
 //   Look); a cell not listed is opaque.
+//
+// The times are those of WP 15f, twice those of WP 15d (3D-14, Dec 25, 2026): the glide out over
+// 1,200 ms, the dissolve over 1,200 ms (each cube's start from 0 to 800 ms, then 400 ms to go),
+// the build-up over 800 ms (each cube's start from 0 to 500 ms, then 300 ms to grow) and the glide
+// back over 600 ms. The walls' fade keeps its 200 ms, as X-ray shares it.
+// 6.3 rule 2, WP 15f: these tests checked the times of WP 15d: 600, 600 (starts to 400, 200 ms
+// each), 400 (starts to 250, 150 ms each) and 300 ms.
 
 const W = 256; // the maze's size, 2.10
 const H = 240;
@@ -80,9 +88,9 @@ const NEAR = 1e-7; // places, in cells
 const DIGITS = 9; // digits for toBeCloseTo
 
 // Spec 3D-6, Death and respawn view.
-const GLIDE_OUT = 600;
-const BUILD_UP = 400;
-const GLIDE_BACK = 300;
+const GLIDE_OUT = 1_200;
+const BUILD_UP = 800;
+const GLIDE_BACK = 600;
 
 type DeathView = ReturnType<typeof effects.nextDeathView>;
 type Frame = ReturnType<typeof effects.deathFrame>;
@@ -327,10 +335,10 @@ describe("3D-6 Camera: first person while there is no death and respawn view", (
   });
 });
 
-describe("3D-6 Effects: Death and respawn view, Out: the camera glides out over 600 ms", () => {
+describe("3D-6 Effects: Death and respawn view, Out: the camera glides out over 1,200 ms", () => {
   const HEADINGS = [0, 30, 90, 180, 225, 300];
 
-  it.each([0, 60, 150, 300, 450, 540, 599, 600])(
+  it.each([0, 120, 300, 600, 900, 1_080, 1_199, 1_200])(
     "%s ms after the death it is eased 1 − (1 − t)² of the way from first person to 6 behind and 8 up, at every heading",
     (ms) => {
       for (const heading of HEADINGS) {
@@ -360,7 +368,7 @@ describe("3D-6 Effects: Death and respawn view, Out: the camera glides out over 
     expect(start.camera.height).toBeCloseTo(2, DIGITS);
     expect(start.target.x).toBeCloseTo(114, DIGITS);
     expect(start.target.height).toBeCloseTo(2, DIGITS);
-    const end = effects.deathFrame(view, drawnAt(at), T + 600);
+    const end = effects.deathFrame(view, drawnAt(at), T + 1_200);
     expect(end.camera.x).toBeCloseTo(96, DIGITS);
     expect(end.camera.y).toBeCloseTo(62, DIGITS);
     expect(end.camera.height).toBeCloseTo(8, DIGITS);
@@ -374,7 +382,7 @@ describe("3D-6 Effects: Death and respawn view, Out: the camera glides out over 
     const frame = effects.deathFrame(
       die(undefined, T, at),
       drawnAt(at),
-      T + 300,
+      T + 600,
     );
     expect(frame.camera.x).toBeCloseTo(102 - 4.5, DIGITS);
     expect(frame.camera.height).toBeCloseTo(2 + 4.5, DIGITS);
@@ -400,14 +408,23 @@ describe("3D-6 Effects: Death and respawn view, Out: the camera glides out over 
       firstPersonPlace(centre, DIED.heading),
     );
     expectPlace(
-      effects.deathFrame(view, drawn, T + 600),
+      effects.deathFrame(view, drawn, T + 1_200),
       outPlace(centre, DIED.heading),
     );
   });
 
+  it("is still gliding just before 1,200 ms, not yet there", () => {
+    const at = { x: 100, y: 60, heading: 0 };
+    const view = die(undefined, T, at);
+    // At 1,100 ms, t = 11/12: eased 1 - (1/12)², short of 6 behind by 6/144 of a cell.
+    const frame = effects.deathFrame(view, drawnAt(at), T + 1_100);
+    expect(frame.camera.x).toBeCloseTo(96 + 6 / 144, DIGITS);
+    expect(frame.camera.height).toBeCloseTo(8 - 6 / 144, DIGITS);
+  });
+
   it("is out of first person from the death's frame on", () => {
     const view = die(undefined, T);
-    for (const ms of [0, 10, 300, 600, 1_500]) {
+    for (const ms of [0, 20, 600, 1_200, 1_900]) {
       expect(effects.deathFrame(view, drawnAt(DIED), T + ms).firstPerson).toBe(
         false,
       );
@@ -426,12 +443,12 @@ describe("3D-6 Effects: Death and respawn view, Out: the camera stays there whil
       view,
       outOfPlay(501, DIED),
       out,
-      T + 650,
+      T + 1_300,
       always(0.5),
     );
-    view = effects.nextDeathView(view, out, out, T + 900, always(0.5));
-    view = effects.nextDeathView(view, out, out, T + 1_400, always(0.5));
-    for (const ms of [650, 900, 1_400, 1_999]) {
+    view = effects.nextDeathView(view, out, out, T + 1_600, always(0.5));
+    view = effects.nextDeathView(view, out, out, T + 1_900, always(0.5));
+    for (const ms of [1_200, 1_300, 1_600, 1_900, 1_999]) {
       expectPlace(
         effects.deathFrame(view, drawnAt(DIED), T + ms),
         there,
@@ -443,7 +460,7 @@ describe("3D-6 Effects: Death and respawn view, Out: the camera stays there whil
   it("at its heading after the tick it died on, whatever mouse turn is pending (3D-3: turns are ignored out of play)", () => {
     const view = die(undefined, T);
     const turned = { ...drawnAt(DIED), heading: DIED.heading + 40 };
-    const frame = effects.deathFrame(view, turned, T + 1_000);
+    const frame = effects.deathFrame(view, turned, T + 1_500);
     expectPlace(frame, there);
     expectModelAt(frame, centre, DIED.heading);
   });
@@ -459,7 +476,7 @@ describe("3D-6 Effects: Death and respawn view, Out: the camera stays there whil
       always(0.5),
     );
     expectPlace(
-      effects.deathFrame(view, drawnAt(turned), T + 600),
+      effects.deathFrame(view, drawnAt(turned), T + 1_200),
       outPlace(centre, 45),
     );
   });
@@ -493,7 +510,7 @@ describe("3D-6 Effects: Death and respawn view, Out: across a maze edge the glid
   it.each(EDGES)("%s", (_, at) => {
     const view = die(undefined, T, at);
     const centre = centreOf(at);
-    for (const ms of [0, 100, 150, 300, 450, 600, 1_000]) {
+    for (const ms of [0, 200, 300, 600, 900, 1_200, 1_900]) {
       expectPlace(
         effects.deathFrame(view, drawnAt(at), T + ms),
         between(
@@ -508,8 +525,8 @@ describe("3D-6 Effects: Death and respawn view, Out: across a maze edge the glid
 });
 
 describe("3D-6 Effects: Death and respawn view, Dissolve: each cube's scale and opacity by time", () => {
-  it.each([0, 100, 250, 400])(
-    "a cube starting at %s ms is whole before its start, shrinks and fades linearly over 200 ms, then is gone",
+  it.each([0, 200, 500, 800])(
+    "a cube starting at %s ms is whole before its start, shrinks and fades linearly over 400 ms, then is gone",
     (s) => {
       for (const ms of [0, s / 2, s - 1, s].filter((ms) => ms >= 0)) {
         const look = effects.dissolveCube(ms, s);
@@ -518,11 +535,11 @@ describe("3D-6 Effects: Death and respawn view, Dissolve: each cube's scale and 
         expect(look?.opacity, `${ms} ms`).toBeCloseTo(1, DIGITS);
       }
       for (const [after, value] of [
-        [20, 0.9],
-        [50, 0.75],
-        [100, 0.5],
-        [150, 0.25],
-        [199, 0.005],
+        [40, 0.9],
+        [100, 0.75],
+        [200, 0.5],
+        [300, 0.25],
+        [398, 0.005],
       ]) {
         const look = effects.dissolveCube(s + after, s);
         expect(look?.scale, `${after} ms after its start`).toBeCloseTo(
@@ -534,31 +551,31 @@ describe("3D-6 Effects: Death and respawn view, Dissolve: each cube's scale and 
           DIGITS,
         );
       }
-      for (const after of [200, 200.5, 300, 5_000]) {
+      for (const after of [400, 400.5, 600, 5_000]) {
         expect(effects.dissolveCube(s + after, s)).toBeUndefined();
       }
     },
   );
 
-  it("is over by 600 ms for every start from 0 to 400 ms", () => {
-    for (let s = 0; s <= 400; s += 25) {
-      expect(effects.dissolveCube(600, s), `start ${s}`).toBeUndefined();
+  it("is over by 1,200 ms for every start from 0 to 800 ms", () => {
+    for (let s = 0; s <= 800; s += 25) {
+      expect(effects.dissolveCube(1_200, s), `start ${s}`).toBeUndefined();
     }
   });
 });
 
 describe("3D-6 Effects: Death and respawn view, Respawn: each cube's scale and opacity by time in the build-up", () => {
-  it.each([0, 50, 125, 250])(
-    "a cube starting at %s ms is not drawn before its start, grows and fades in linearly over 150 ms, then is whole",
+  it.each([0, 100, 250, 500])(
+    "a cube starting at %s ms is not drawn before its start, grows and fades in linearly over 300 ms, then is whole",
     (s) => {
       for (const ms of [s / 2, s - 1].filter((ms) => ms >= 0 && ms < s)) {
         expect(effects.buildUpCube(ms, s), `${ms} ms`).toBeUndefined();
       }
       for (const [after, value] of [
-        [15, 0.1],
-        [75, 0.5],
-        [120, 0.8],
-        [149, 149 / 150],
+        [30, 0.1],
+        [150, 0.5],
+        [240, 0.8],
+        [299, 299 / 300],
       ]) {
         const look = effects.buildUpCube(s + after, s);
         expect(look?.scale, `${after} ms after its start`).toBeCloseTo(
@@ -570,7 +587,7 @@ describe("3D-6 Effects: Death and respawn view, Respawn: each cube's scale and o
           DIGITS,
         );
       }
-      for (const after of [150, 151, 400, 5_000]) {
+      for (const after of [300, 301, 800, 5_000]) {
         const look = effects.buildUpCube(s + after, s);
         expect(look?.scale, `${after} ms after its start`).toBeCloseTo(
           1,
@@ -584,9 +601,9 @@ describe("3D-6 Effects: Death and respawn view, Respawn: each cube's scale and o
     },
   );
 
-  it("is whole by 400 ms for every start from 0 to 250 ms", () => {
-    for (let s = 0; s <= 250; s += 25) {
-      const look = effects.buildUpCube(400, s);
+  it("is whole by 800 ms for every start from 0 to 500 ms", () => {
+    for (let s = 0; s <= 500; s += 25) {
+      const look = effects.buildUpCube(800, s);
       expect(look?.scale, `start ${s}`).toBeCloseTo(1, DIGITS);
       expect(look?.opacity, `start ${s}`).toBeCloseTo(1, DIGITS);
     }
@@ -595,11 +612,11 @@ describe("3D-6 Effects: Death and respawn view, Respawn: each cube's scale and o
 
 describe("3D-6 Effects: Death and respawn view, Dissolve: the model splits into its cubes where the Vermazer died", () => {
   it("the cubes are in the model's frame, 8 x 2 x 6 of 0.5 cells, with none where the model is empty", () => {
-    // With every start at 100 ms, all are whole at 50 ms.
+    // With every start at 200 ms, all are whole at 100 ms.
     const frame = effects.deathFrame(
       die(undefined, T, DIED, always(0.25)),
       drawnAt(DIED),
-      T + 50,
+      T + 100,
     );
     expect(frame.cubes.length).toBe(92);
     expectCubes(frame, 1);
@@ -609,41 +626,41 @@ describe("3D-6 Effects: Death and respawn view, Dissolve: the model splits into 
     const frame = effects.deathFrame(
       die(undefined, T, DIED, always(0.25)),
       drawnAt(DIED),
-      T + 50,
+      T + 100,
     );
     expectModelAt(frame, centreOf(DIED), DIED.heading);
   });
 
   it.each([
-    [0.25, 50, 1],
     [0.25, 100, 1],
-    [0.25, 150, 0.75],
-    [0.25, 250, 0.25],
-    [0, 100, 0.5],
-    [0, 150, 0.25],
-    [0.5, 200, 1],
-    [0.5, 300, 0.5],
+    [0.25, 200, 1],
+    [0.25, 300, 0.75],
+    [0.25, 500, 0.25],
+    [0, 200, 0.5],
+    [0, 300, 0.25],
+    [0.5, 400, 1],
+    [0.5, 600, 0.5],
   ])(
-    "with every start at %s of 400 ms, %s ms after the death every cube is at %s",
+    "with every start at %s of 800 ms, %s ms after the death every cube is at %s",
     (random, ms, value) => {
       const view = die(undefined, T, DIED, always(random));
       expectCubes(effects.deathFrame(view, drawnAt(DIED), T + ms), value);
     },
   );
 
-  it("with the latest start, just under 400 ms, the cubes are whole at 399 ms and half gone at 500 ms", () => {
+  it("with the latest start, just under 800 ms, the cubes are whole at 799 ms and half gone at 1,000 ms", () => {
     const view = die(undefined, T, DIED, always(1 - 1e-12));
-    expectCubes(effects.deathFrame(view, drawnAt(DIED), T + 399), 1);
-    const half = effects.deathFrame(view, drawnAt(DIED), T + 500);
+    expectCubes(effects.deathFrame(view, drawnAt(DIED), T + 799), 1);
+    const half = effects.deathFrame(view, drawnAt(DIED), T + 1_000);
     expect(keysOf(half)).toEqual(MODEL_CUBES);
     for (const cube of half.cubes) expect(cube.scale).toBeCloseTo(0.5, 6);
   });
 
   it.each([0, 0.25, 0.5, 1 - 1e-12])(
-    "with every start at %s of 400 ms, nothing of the model is drawn from 600 ms on, while out of play",
+    "with every start at %s of 800 ms, nothing of the model is drawn from 1,200 ms on, while out of play",
     (random) => {
       const view = die(undefined, T, DIED, always(random));
-      for (const ms of [600, 700, 1_500, 1_999]) {
+      for (const ms of [1_200, 1_400, 1_800, 1_999]) {
         expect(effects.deathFrame(view, drawnAt(DIED), T + ms).cubes).toEqual(
           [],
         );
@@ -653,7 +670,7 @@ describe("3D-6 Effects: Death and respawn view, Dissolve: the model splits into 
 
   it("each cube has its own random start: from a varying source they shrink at different times", () => {
     const view = die(undefined, T, DIED, varying());
-    const frame = effects.deathFrame(view, drawnAt(DIED), T + 300);
+    const frame = effects.deathFrame(view, drawnAt(DIED), T + 600);
     const scales = new Set(frame.cubes.map((c) => c.scale.toFixed(6)));
     expect(scales.size).toBeGreaterThan(1);
     for (const cube of frame.cubes) {
@@ -661,39 +678,46 @@ describe("3D-6 Effects: Death and respawn view, Dissolve: the model splits into 
       expect(cube.scale).toBeLessThanOrEqual(1);
       expect(cube.opacity).toBeCloseTo(cube.scale, DIGITS);
     }
-    // Every start is from 0 to 400 ms: all are drawn at 199 ms, none from 600 ms.
-    expect(keysOf(effects.deathFrame(view, drawnAt(DIED), T + 199))).toEqual(
+    // Every start is from 0 to 800 ms: all are drawn at 399 ms, none from 1,200 ms.
+    expect(keysOf(effects.deathFrame(view, drawnAt(DIED), T + 399))).toEqual(
       MODEL_CUBES,
     );
-    expect(effects.deathFrame(view, drawnAt(DIED), T + 600).cubes).toEqual([]);
+    expect(effects.deathFrame(view, drawnAt(DIED), T + 1_200).cubes).toEqual(
+      [],
+    );
+    // And some are still whole at 600 ms, after a start past it.
+    expect(
+      frame.cubes.some((c) => c.scale === 1),
+      "a cube starting after 600 ms",
+    ).toBe(true);
   });
 });
 
 describe("3D-6 Figures: Vermazer, not drawn while the camera is inside its box", () => {
   it("at the start of the glide out the camera is at its centre, inside it: nothing is drawn", () => {
     const view = die(undefined, T, DIED, always(0.5));
-    // 10 ms in, the camera is 0.2 cells behind the centre and 2.2 cells up: still inside.
-    for (const ms of [0, 10]) {
+    // 20 ms in, the camera is 0.2 cells behind the centre and 2.2 cells up: still inside.
+    for (const ms of [0, 20]) {
       expect(
         effects.deathFrame(view, drawnAt(DIED), T + ms).cubes,
         `${ms} ms`,
       ).toEqual([]);
     }
-    // 100 ms in it is 1.8 cells behind and 3.8 up, outside: the whole model is drawn.
-    expectCubes(effects.deathFrame(view, drawnAt(DIED), T + 100), 1);
+    // 200 ms in it is 1.8 cells behind and 3.8 up, outside: the whole model is drawn.
+    expectCubes(effects.deathFrame(view, drawnAt(DIED), T + 200), 1);
   });
 
   it("near the end of the glide back the camera is inside it again: nothing is drawn", () => {
     const view = respawn(die(undefined, T), R, SPAWN, always(0.4));
     const drawn = drawnAt(SPAWN);
-    // 270 ms into the glide back the camera is 0.06 cells behind the centre and 2.06 up.
-    for (const ms of [270, 290, 299]) {
+    // 540 ms into the glide back the camera is 0.06 cells behind the centre and 2.06 up.
+    for (const ms of [540, 580, 599]) {
       expect(
         effects.deathFrame(view, drawn, R + BUILD_UP + ms).cubes,
         `${ms} ms`,
       ).toEqual([]);
     }
-    expectCubes(effects.deathFrame(view, drawn, R + BUILD_UP + 150), 1);
+    expectCubes(effects.deathFrame(view, drawn, R + BUILD_UP + 300), 1);
   });
 
   it("it is never drawn in first person", () => {
@@ -706,12 +730,12 @@ describe("3D-6 Figures: Vermazer, not drawn while the camera is inside its box",
   });
 });
 
-describe("3D-6 Effects: Death and respawn view, Respawn: the camera moves at once and the model builds up over 400 ms", () => {
+describe("3D-6 Effects: Death and respawn view, Respawn: the camera moves at once and the model builds up over 800 ms", () => {
   const centre = centreOf(SPAWN);
 
   it("on the respawn's frame the camera is at once 6 behind the respawn spot and 8 up, at its heading, looking at the model's centre", () => {
     const view = respawn(die(undefined, T), R, SPAWN, always(0.4));
-    for (const ms of [0, 100, 250, 399]) {
+    for (const ms of [0, 200, 500, 799]) {
       const frame = effects.deathFrame(view, drawnAt(SPAWN), R + ms);
       expectPlace(frame, outPlace(centre, SPAWN.heading), `${ms} ms`);
       expect(frame.firstPerson).toBe(false);
@@ -720,17 +744,18 @@ describe("3D-6 Effects: Death and respawn view, Respawn: the camera moves at onc
 
   it.each([
     [0.4, 0, undefined],
-    [0.4, 50, undefined],
-    [0.4, 175, 0.5],
-    [0.4, 250, 1],
-    [0.4, 399, 1],
-    [0, 75, 0.5],
-    [0, 150, 1],
-    [1 - 1e-12, 249, undefined],
-    [1 - 1e-12, 325, 0.5],
-    [1 - 1e-12, 400, 1],
+    [0.4, 100, undefined],
+    [0.4, 199, undefined],
+    [0.4, 350, 0.5],
+    [0.4, 500, 1],
+    [0.4, 799, 1],
+    [0, 150, 0.5],
+    [0, 300, 1],
+    [1 - 1e-12, 499, undefined],
+    [1 - 1e-12, 650, 0.5],
+    [1 - 1e-12, 800, 1],
   ])(
-    "with every start at %s of 250 ms, %s ms after the respawn every cube is at %s",
+    "with every start at %s of 500 ms, %s ms after the respawn every cube is at %s",
     (random, ms, value) => {
       const view = respawn(die(undefined, T), R, SPAWN, always(random));
       const frame = effects.deathFrame(view, drawnAt(SPAWN), R + ms);
@@ -747,7 +772,7 @@ describe("3D-6 Effects: Death and respawn view, Respawn: during the build-up the
   it("after a move and a turn it keeps its place relative to the Vermazer's centre and heading, and the model moves with it", () => {
     const view = respawn(die(undefined, T), R, SPAWN, always(0.4));
     const moved = { x: SPAWN.x + 0.5, y: SPAWN.y - 1 / 3, heading: 99 };
-    const frame = effects.deathFrame(view, drawnAt(moved), R + 300);
+    const frame = effects.deathFrame(view, drawnAt(moved), R + 600);
     expectPlace(frame, outPlace(centreOf(moved), 99));
     expectModelAt(frame, centreOf(moved), 99);
     expectCubes(frame, 1);
@@ -763,19 +788,19 @@ describe("3D-6 Effects: Death and respawn view, Respawn: during the build-up the
     );
     // A quarter of a tick on, with a mouse turn of 6 degrees not yet given to a tick (3D-4).
     const drawn = cameraView(previous, current, 0.25, 6);
-    const frame = effects.deathFrame(view, drawn, R + 300);
+    const frame = effects.deathFrame(view, drawn, R + 600);
     const centre = { x: SPAWN.x + 2 + 1 / 12, y: SPAWN.y + 2 };
     expectModelAt(frame, centre, SPAWN.heading + 9);
     expectPlace(frame, outPlace(centre, SPAWN.heading + 9));
   });
 });
 
-describe("3D-6 Effects: Death and respawn view, Respawn: then the camera glides back into first person over 300 ms", () => {
+describe("3D-6 Effects: Death and respawn view, Respawn: then the camera glides back into first person over 600 ms", () => {
   const built = (): DeathView =>
     respawn(die(undefined, T), R, SPAWN, always(0.4));
   const centre = centreOf(SPAWN);
 
-  it.each([0, 30, 75, 150, 225, 299])(
+  it.each([0, 60, 150, 300, 450, 598])(
     "%s ms into the glide back it is eased 1 − (1 − t)² of the way from 6 behind and 8 up into first person",
     (ms) => {
       const frame = effects.deathFrame(
@@ -795,7 +820,7 @@ describe("3D-6 Effects: Death and respawn view, Respawn: then the camera glides 
     },
   );
 
-  it.each([300, 301, 500, 5_000])(
+  it.each([600, 601, 1_000, 10_000])(
     "%s ms into it the camera is in first person, and the model is not drawn",
     (ms) => {
       const drawn = drawnAt(SPAWN);
@@ -807,7 +832,7 @@ describe("3D-6 Effects: Death and respawn view, Respawn: then the camera glides 
   );
 
   it("the model is drawn whole while the camera is outside its box", () => {
-    for (const ms of [0, 75, 150]) {
+    for (const ms of [0, 150, 300]) {
       const frame = effects.deathFrame(
         built(),
         drawnAt(SPAWN),
@@ -828,7 +853,7 @@ describe("3D-6 Effects: Death and respawn view, Respawn: then the camera glides 
       const frame = effects.deathFrame(
         built(),
         drawnAt(at),
-        R + BUILD_UP + 150,
+        R + BUILD_UP + 300,
       );
       const c = centreOf(at);
       expectPlace(
@@ -844,7 +869,7 @@ describe("3D-6 Effects: Death and respawn view, Respawn: then the camera glides 
     // The Vermazer has moved to the west edge, facing east: 6 behind it is across the edge.
     for (const x of [0, 256]) {
       const drawn = { x: x + 2, y: 100, height: 2, heading: 0 };
-      for (const ms of [0, 75, 150, 225]) {
+      for (const ms of [0, 150, 300, 450]) {
         expectPlace(
           effects.deathFrame(built(), drawn, R + BUILD_UP + ms),
           between(
@@ -861,62 +886,62 @@ describe("3D-6 Effects: Death and respawn view, Respawn: then the camera glides 
   it("goes on by frame time while paused, as effects do (3, design principle 6)", () => {
     const spot = playing(621, SPAWN, LIVES - 1);
     let paused = built();
-    for (const ms of [100, 300, 500, 700]) {
+    for (const ms of [200, 600, 1_000, 1_400]) {
       paused = effects.nextDeathView(paused, spot, spot, R + ms, always(0.4));
     }
     const drawn = drawnAt(SPAWN);
     expectPlace(
-      effects.deathFrame(paused, drawn, R + BUILD_UP + 150),
+      effects.deathFrame(paused, drawn, R + BUILD_UP + 300),
       between(
         outPlace(centre, SPAWN.heading),
         firstPersonPlace(centre, SPAWN.heading),
         0.75,
       ),
     );
-    expectFirstPerson(effects.deathFrame(paused, drawn, R + 800), drawn);
+    expectFirstPerson(effects.deathFrame(paused, drawn, R + 1_600), drawn);
   });
 });
 
 describe("3D-6 Effects: Death and respawn view, a death during the build-up", () => {
   const centre = centreOf(SPAWN);
-  // Every build-up cube starts at 100 ms and is whole from 250 ms.
+  // Every build-up cube starts at 200 ms and is whole from 500 ms.
   function dieAgain(at: number, random: () => number): DeathView {
     const built = respawn(die(undefined, T), R, SPAWN, always(0.4));
     return die(built, at, SPAWN, random, LIVES - 1);
   }
 
   it("before any cube has started: none is drawn, the cubes not yet started stay hidden", () => {
-    const view = dieAgain(R + 50, always(0));
-    for (const ms of [0, 50, 100, 200, 300, 700]) {
+    const view = dieAgain(R + 100, always(0));
+    for (const ms of [0, 100, 200, 400, 600, 1_400]) {
       expect(
-        effects.deathFrame(view, drawnAt(SPAWN), R + 50 + ms).cubes,
+        effects.deathFrame(view, drawnAt(SPAWN), R + 100 + ms).cubes,
         `${ms} ms after the death`,
       ).toEqual([]);
     }
   });
 
   it("while the cubes grow: they start the dissolve whole", () => {
-    // At 175 ms each is at scale 0.5; every dissolve start is at 200 ms.
-    const D = R + 175;
+    // At 350 ms each is at scale 0.5; every dissolve start is at 400 ms.
+    const D = R + 350;
     const view = dieAgain(D, always(0.5));
     expectCubes(effects.deathFrame(view, drawnAt(SPAWN), D), 1);
-    expectCubes(effects.deathFrame(view, drawnAt(SPAWN), D + 100), 1);
-    expectCubes(effects.deathFrame(view, drawnAt(SPAWN), D + 300), 0.5);
-    expect(effects.deathFrame(view, drawnAt(SPAWN), D + 400).cubes).toEqual([]);
+    expectCubes(effects.deathFrame(view, drawnAt(SPAWN), D + 200), 1);
+    expectCubes(effects.deathFrame(view, drawnAt(SPAWN), D + 600), 0.5);
+    expect(effects.deathFrame(view, drawnAt(SPAWN), D + 800).cubes).toEqual([]);
   });
 
   it("once the cubes are whole: the dissolve is as after any death", () => {
-    const D = R + 300;
+    const D = R + 600;
     const view = dieAgain(D, always(0.25));
-    expectCubes(effects.deathFrame(view, drawnAt(SPAWN), D + 50), 1);
-    expectCubes(effects.deathFrame(view, drawnAt(SPAWN), D + 150), 0.75);
-    expect(effects.deathFrame(view, drawnAt(SPAWN), D + 300).cubes).toEqual([]);
+    expectCubes(effects.deathFrame(view, drawnAt(SPAWN), D + 100), 1);
+    expectCubes(effects.deathFrame(view, drawnAt(SPAWN), D + 300), 0.75);
+    expect(effects.deathFrame(view, drawnAt(SPAWN), D + 600).cubes).toEqual([]);
   });
 
   it("the camera glides out from where it is, 6 behind and 8 up, so it stays there, out of first person", () => {
-    for (const D of [R + 50, R + 175, R + 300]) {
+    for (const D of [R + 100, R + 350, R + 600]) {
       const view = dieAgain(D, always(0.5));
-      for (const ms of [0, 300, 600, 1_500]) {
+      for (const ms of [0, 600, 1_200, 1_900]) {
         const frame = effects.deathFrame(view, drawnAt(SPAWN), D + ms);
         expectPlace(frame, outPlace(centre, SPAWN.heading), `${ms} ms`);
         expect(frame.firstPerson).toBe(false);
@@ -929,8 +954,8 @@ describe("3D-6 Effects: Death and respawn view, a death during the glide back", 
   const centre = centreOf(SPAWN);
   const built = (): DeathView =>
     respawn(die(undefined, T), R, SPAWN, always(0.4));
-  // 150 ms into the glide back: three quarters of the way into first person.
-  const D = R + BUILD_UP + 150;
+  // 300 ms into the glide back: three quarters of the way into first person.
+  const D = R + BUILD_UP + 300;
   const dead = (): DeathView => die(built(), D, SPAWN, always(0.25), LIVES - 1);
   const there = between(
     outPlace(centre, SPAWN.heading),
@@ -938,7 +963,7 @@ describe("3D-6 Effects: Death and respawn view, a death during the glide back", 
     0.75,
   );
 
-  it.each([0, 60, 150, 300, 450, 600, 1_000])(
+  it.each([0, 120, 300, 600, 900, 1_200, 1_900])(
     "%s ms after the death the camera glides out from where it was, eased",
     (ms) => {
       const frame = effects.deathFrame(dead(), drawnAt(SPAWN), D + ms);
@@ -955,18 +980,18 @@ describe("3D-6 Effects: Death and respawn view, a death during the glide back", 
   );
 
   it("the whole model starts the dissolve", () => {
-    expectCubes(effects.deathFrame(dead(), drawnAt(SPAWN), D + 50), 1);
-    expectCubes(effects.deathFrame(dead(), drawnAt(SPAWN), D + 150), 0.75);
-    expect(effects.deathFrame(dead(), drawnAt(SPAWN), D + 300).cubes).toEqual(
+    expectCubes(effects.deathFrame(dead(), drawnAt(SPAWN), D + 100), 1);
+    expectCubes(effects.deathFrame(dead(), drawnAt(SPAWN), D + 300), 0.75);
+    expect(effects.deathFrame(dead(), drawnAt(SPAWN), D + 600).cubes).toEqual(
       [],
     );
   });
 
   it("a death once the glide back has ended glides out from first person, as any death", () => {
-    const later = die(built(), R + 800, SPAWN, always(0.25), LIVES - 1);
-    for (const ms of [0, 300, 600]) {
+    const later = die(built(), R + 1_600, SPAWN, always(0.25), LIVES - 1);
+    for (const ms of [0, 600, 1_200]) {
       expectPlace(
-        effects.deathFrame(later, drawnAt(SPAWN), R + 800 + ms),
+        effects.deathFrame(later, drawnAt(SPAWN), R + 1_600 + ms),
         between(
           firstPersonPlace(centre, SPAWN.heading),
           outPlace(centre, SPAWN.heading),
@@ -998,22 +1023,22 @@ describe("3D-6 Effects: Death and respawn view, a respawn and a death in one fra
       later,
       outOfPlay(622, again, 119, LIVES - 2),
       out,
-      F + 1_300,
+      F + 1_600,
       always(0.5),
     );
-    for (const ms of [600, 1_000, 1_300, 1_900]) {
+    for (const ms of [1_200, 1_400, 1_600, 1_900]) {
       const frame = effects.deathFrame(later, drawnAt(again), F + ms);
       expectPlace(frame, outPlace(centreOf(again), again.heading), `${ms} ms`);
       expect(frame.firstPerson).toBe(false);
     }
   });
 
-  it("shows no build-up: no cube grows or appears, and none is drawn from 600 ms on", () => {
+  it("shows no build-up: no cube grows or appears, and none is drawn from 1,200 ms on", () => {
     const seen = new Map<string, number>();
     let first = true;
     const view = both();
-    // From 100 ms on, when the camera is out of the model's box however the glide started.
-    for (let ms = 100; ms <= 1_000; ms += 10) {
+    // From 200 ms on, when the camera is out of the model's box however the glide started.
+    for (let ms = 200; ms <= 1_900; ms += 10) {
       const frame = effects.deathFrame(view, drawnAt(again), F + ms);
       const now = new Map<string, number>(
         frame.cubes.map((c) => [cubeKey(c.across, c.along, c.height), c.scale]),
@@ -1034,7 +1059,7 @@ describe("3D-6 Effects: Death and respawn view, a respawn and a death in one fra
       seen.clear();
       for (const [key, scale] of now) seen.set(key, scale);
       first = false;
-      if (ms >= 600) expect(frame.cubes, `${ms} ms`).toEqual([]);
+      if (ms >= 1_200) expect(frame.cubes, `${ms} ms`).toEqual([]);
     }
   });
 
@@ -1051,7 +1076,7 @@ describe("3D-6 Effects: Death and respawn view, a respawn and a death in one fra
       effects.deathFrame(next, drawnAt(back), F + 2_000),
       outPlace(centreOf(back), 180),
     );
-    expectCubes(effects.deathFrame(next, drawnAt(back), F + 2_175), 0.5);
+    expectCubes(effects.deathFrame(next, drawnAt(back), F + 2_350), 0.5);
   });
 });
 
@@ -1124,7 +1149,7 @@ describe("3D-6 Effects: Death and respawn view, dropped when a new game or campa
       firstPersonPlace(centre, heading),
     );
     expectPlace(
-      effects.deathFrame(view, drawn, T + 3_600),
+      effects.deathFrame(view, drawn, T + 4_200),
       outPlace(centre, heading),
     );
   });
@@ -1287,7 +1312,7 @@ describe("3D-6 Effects: Death and respawn view, the walls within 3 cells of the 
     const frame = effects.deathFrame(
       die(undefined, T, at),
       drawnAt(at),
-      T + 600,
+      T + 1_200,
     );
     expect(frame.firstPerson).toBe(false);
     // The camera is at (96, 62), the model's centre at (102, 62).

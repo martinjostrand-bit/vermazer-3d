@@ -318,8 +318,9 @@ export function glowModel(
   return glow;
 }
 
-// Spec 3D-6: the swell, the ghost's model scaled by `scale` about the centre of its base, (1, 0,
-// 1) in its own coordinates, so that it stays on the floor and centred on its 2 x 2 cells.
+// Spec 3D-6: the swell, the ghost's model with its eyes open, scaled by `scale` about the centre
+// of its base, (1, 0, 1) in its own coordinates, so that it stays on the floor and centred on its
+// 2 x 2 cells.
 export function burstSwellModel(
   dx: number,
   dy: number,
@@ -335,13 +336,13 @@ export function burstSwellModel(
 
 // Spec 3D-6, Death and respawn view: the glide out, the dissolve, the build-up and the glide
 // back, in ms, and the dissolve's and build-up's cubes' latest starts and their own lengths.
-const GLIDE_OUT_MS = 600;
-const BUILD_UP_MS = 400;
-const GLIDE_BACK_MS = 300;
-const DISSOLVE_STARTS = 400;
-const DISSOLVE_CUBE_MS = 200;
-const BUILD_UP_STARTS = 250;
-const BUILD_UP_CUBE_MS = 150;
+const GLIDE_OUT_MS = 1200;
+const BUILD_UP_MS = 800;
+const GLIDE_BACK_MS = 600;
+const DISSOLVE_STARTS = 800;
+const DISSOLVE_CUBE_MS = 400;
+const BUILD_UP_STARTS = 500;
+const BUILD_UP_CUBE_MS = 300;
 
 // Spec 3D-6, Camera: first person is 2 cells above the floor, looking 12 cells ahead at that
 // height; out of it the camera is 6 cells behind the Vermazer's centre and 8 above the floor,

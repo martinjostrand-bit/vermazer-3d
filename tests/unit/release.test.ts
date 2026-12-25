@@ -4,9 +4,13 @@ import { describe, expect, it } from "vitest";
 // Spec 5.5 (Versioning), 3D-11 (Versions: the last work package of each milestone sets its
 // version, M1 0.2.0, M2 0.3.0, M3 0.4.0, M3b 0.5.0), 3D-12 (M1 – Walkable maze (0.2.0), M2 –
 // Creatures and shooting (0.3.0), M3 – Radar and X-ray (0.4.0), M3b – Look and feel (0.5.0)) and
-// 3D-12.1 WP 10, WP 13, WP 15 and WP 15e: version 0.5.0 in `package.json` and its `CHANGELOG.md`
-// section, before the 0.4.0 section of M3.
+// 3D-12.1 WP 10, WP 13, WP 15, WP 15e and WP 15f: version 0.5.0 in `package.json` and its
+// `CHANGELOG.md` section, before the 0.4.0 section of M3, and the README's status line.
 // 6.3 rule 2, WP 15e: these tests checked version 0.4.0 as the newest (WP 15).
+// 6.3 rule 2, WP 15f: the 0.5.0 section test checked sphere heads (WP 15b); from WP 15f the
+// section names square, angry heads that blink and open their mouths, the slower death view, and
+// WP 16's HUD, death flash and maze guide (3D-11, Versions: WP 15f adds to its section; 3D-14,
+// Dec 25, 2026).
 //
 // A section of `CHANGELOG.md` begins with a line "## X.Y.Z" followed by anything (such as
 // "– unreleased – Skeleton"), and runs to the next "## " line. The newest version comes first.
@@ -15,6 +19,12 @@ const pkg = JSON.parse(readFileSync("package.json", "utf8")) as {
   version: string;
 };
 const changelog = readFileSync("CHANGELOG.md", "utf8");
+const readme = readFileSync("README.md", "utf8");
+
+// The README's status: the paragraph that begins "> Status:".
+function status(): string {
+  return /^> Status:.*$/m.exec(readme)?.[0] ?? "";
+}
 
 // The sections of the changelog, in order: each its heading line and its body.
 function sections(): { heading: string; body: string }[] {
@@ -72,14 +82,55 @@ describe("5.5 Versioning: the CHANGELOG.md section for 0.5.0", () => {
     expect(body).toMatch(/star/i);
   });
 
-  // Spec 3D-12, M3b: spiked shots, sphere-headed Mazerats and ghosts, glowing plasma wall blasts
-  // and Mazerat explosions, and the death and respawn view, from WP 15b, 15c and 15d.
-  it("lists the rest of M3b: spiked shots, sphere heads, plasma, and the death and respawn view", () => {
+  // Spec 3D-12, M3b: spiked shots, glowing plasma wall blasts and Mazerat explosions, and the
+  // death and respawn view, from WP 15b, 15c and 15d.
+  it("lists the rest of M3b: spiked shots, plasma, and the death and respawn view", () => {
     const { body } = section("0.5.0");
     expect(body).toMatch(/spike/i);
-    expect(body).toMatch(/sphere/i);
     expect(body).toMatch(/plasma|glow/i);
     expect(body).toMatch(/death|respawn/i);
+  });
+
+  // Spec 3D-12.1 WP 15f and 3D-14 (Dec 25, 2026): the head of 3 in place of WP 15b's sphere head.
+  it("names the Mazerats' and ghosts' square, angry heads that blink and open their mouths, and not sphere heads (WP 15f)", () => {
+    const { body } = section("0.5.0");
+    expect(body).toMatch(/square/i);
+    expect(body).toMatch(/angry/i);
+    expect(body).toMatch(/blink/i);
+    expect(body).toMatch(/mouth/i);
+    expect(body).not.toMatch(/sphere[- ]head/i);
+    expect(body).not.toMatch(/round sphere/i);
+  });
+
+  it("names the slower death and respawn view (WP 15f)", () => {
+    const { body } = section("0.5.0");
+    expect(body).toMatch(/slow|twice/i);
+  });
+
+  // Spec 3D-12.1 WP 15f: WP 16, from M4, ships in 0.5.0 too (3D-14, Dec 25, 2026).
+  it("also lists WP 16's HUD, death flash and maze guide (WP 15f)", () => {
+    const { body } = section("0.5.0");
+    expect(body).toMatch(/HUD|status line/i);
+    expect(body).toMatch(/flash/i);
+    expect(body).toMatch(/guide/i);
+  });
+});
+
+describe("3D-12.1 WP 15f: the README's status", () => {
+  it("is there", () => {
+    expect(status()).toMatch(/^> Status: version 0\.5\.0/);
+  });
+
+  it("says square, angry heads that blink and open their mouths, and not sphere heads", () => {
+    expect(status()).toMatch(/square/i);
+    expect(status()).toMatch(/angry/i);
+    expect(status()).toMatch(/blink/i);
+    expect(status()).toMatch(/mouth/i);
+    expect(status()).not.toMatch(/sphere[- ]head/i);
+  });
+
+  it("says the death and respawn view is slower", () => {
+    expect(status()).toMatch(/slow/i);
   });
 });
 

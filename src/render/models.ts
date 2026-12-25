@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { PLAIN_FACE, type Face } from "./faces";
 
 // Spec 3D-6, Figures: the low-poly, flat-shaded models of the figures. Each is in its figure's
 // own coordinates, with the top-left corner of its footprint (2.10) at the origin: map cells
@@ -7,8 +8,9 @@ import * as THREE from "three";
 
 // Spec 3, design principle 3: the palette's colours for the figures.
 const HEAD = 0x3ddc5a;
-const BAND = 0x24a844;
+const FACET = 0x24a844;
 const DARK = 0x05070d;
+const GLINT = 0xb8ffc8;
 const ARROW = 0x8dffa6;
 const WHITE = 0xe8eef5;
 const SPIKED = 0x9fdcff;
@@ -19,23 +21,17 @@ const STAGES = [0x30d0d0, 0x40c040, 0xf08c20, 0xf03c3c];
 // Spec 3D-6: a ghost is drawn at opacity 0.6.
 const GHOST_OPACITY = 0.6;
 
-// Spec 3D-6: the head's segments around, and the polar angle from its top at which its band
-// starts, 0.5 cells above the floor and so 0.5 below the centre of a head of radius 1.
-const HEAD_SEGMENTS = 24;
-const BAND_TOP = (2 * Math.PI) / 3;
-// The eyes and pupils, and their place from the head's centre facing +x: 0.3 cells up, 0.4 to
-// each side, on the head's surface.
-const EYE_RADIUS = 0.25;
-const PUPIL_RADIUS = 0.12;
-const EYE_UP = 0.3;
-const EYE_SIDE = 0.4;
-const EYE_AHEAD = Math.sqrt(1 - EYE_UP ** 2 - EYE_SIDE ** 2);
-// The mouth's top and bottom below the head's centre and its half width; it lies just outside
-// the head, so that it does not flicker against its faces.
-const MOUTH_TOP = -0.15;
-const MOUTH_BOTTOM = -0.25;
-const MOUTH_HALF_WIDTH = 0.3;
-const MOUTH_RADIUS = 1.01;
+// Spec 3D-6: one unit of the head's sprite is 0.02 cells, so the head is 1.8 cells tall. The
+// facet reaches 0.01 cells beyond the head's ends, the eyes and mouth 0.02 cells out of its front
+// and the glints and teeth 0.04; an open mouth is 6 units deeper.
+const HEAD_UNIT = 0.02;
+const HEAD_TALL = 90 * HEAD_UNIT;
+const FACET_OUT = 0.01;
+const FACE_OUT = 0.02;
+const FACE_TOP = 0.04;
+const MOUTH_DROP = 6;
+// Spec 3D-6: the centre of the Mazerat's arrow, from 0.1 to 0.5 cells above the floor.
+const MAZERAT_ARROW_Y = 0.3;
 
 // The arrow, pointing along +x with its centre at the origin, in cells: after the Mazerat's
 // arrow of 3 at twice the head's scale, so that it fills more of its 2 x 2 cells; and the
@@ -90,71 +86,15 @@ function sphere(
   return mesh;
 }
 
-// Spec 3D-6: the Mazerat's sphere head #3ddc5a with its #24a844 band, two #e8eef5 eyes with
-// #05070d pupils and a #05070d mouth facing (dx, dy), its footprint's top-left corner at (x, 0).
-function head(
-  x: number,
+// Spec 3D-6: an arrow-shaped prism #8dffa6 pointing in direction (dx, dy), with its centre at
+// (x, z) on the floor plane, `height` cells above the floor.
+function arrow(
   dx: number,
   dy: number,
-  colour: (c: number) => THREE.Material,
-): THREE.Object3D {
-  const dark = colour(DARK);
-  const white = colour(WHITE);
-  const mouthWidth = Math.asin(
-    MOUTH_HALF_WIDTH / Math.sqrt(MOUTH_RADIUS ** 2 - MOUTH_TOP ** 2),
-  );
-  const mouthStart = Math.acos(MOUTH_TOP / MOUTH_RADIUS);
-  // Built facing +x, where SphereGeometry's azimuth is pi, then turned to face (dx, dy).
-  const face = group([
-    new THREE.Mesh(
-      new THREE.SphereGeometry(
-        1,
-        HEAD_SEGMENTS,
-        8,
-        0,
-        2 * Math.PI,
-        0,
-        BAND_TOP,
-      ),
-      colour(HEAD),
-    ),
-    new THREE.Mesh(
-      new THREE.SphereGeometry(
-        1,
-        HEAD_SEGMENTS,
-        4,
-        0,
-        2 * Math.PI,
-        BAND_TOP,
-        Math.PI - BAND_TOP,
-      ),
-      colour(BAND),
-    ),
-    ...[-EYE_SIDE, EYE_SIDE].flatMap((side) => [
-      sphere(EYE_RADIUS, [EYE_AHEAD, EYE_UP, side], white),
-      sphere(PUPIL_RADIUS, [EYE_AHEAD + EYE_RADIUS, EYE_UP, side], dark),
-    ]),
-    new THREE.Mesh(
-      new THREE.SphereGeometry(
-        MOUTH_RADIUS,
-        6,
-        1,
-        Math.PI - mouthWidth,
-        2 * mouthWidth,
-        mouthStart,
-        Math.acos(MOUTH_BOTTOM / MOUTH_RADIUS) - mouthStart,
-      ),
-      dark,
-    ),
-  ]);
-  face.position.set(x + 1, 1, 1);
-  face.rotation.y = -Math.atan2(dy, dx);
-  return face;
-}
-
-// Spec 3D-6: an arrow-shaped prism #8dffa6 pointing in direction (dx, dy), with its centre at
-// (x, z) on the floor plane, 1 cell above the floor.
-function arrow(dx: number, dy: number, x: number, z: number): THREE.Mesh {
+  x: number,
+  z: number,
+  height: number,
+): THREE.Mesh {
   const angle = Math.atan2(dy, dx);
   const [c, s] = [Math.cos(angle), Math.sin(angle)];
   const shape = new THREE.Shape(
@@ -168,7 +108,7 @@ function arrow(dx: number, dy: number, x: number, z: number): THREE.Mesh {
   });
   // The shape's (x, y) becomes the floor plane's (x, z), and its depth goes down from the top.
   geometry.rotateX(Math.PI / 2);
-  geometry.translate(x, SHOT_Y + ARROW_HEIGHT / 2, z);
+  geometry.translate(x, height + ARROW_HEIGHT / 2, z);
   return new THREE.Mesh(geometry, material(ARROW));
 }
 
@@ -178,21 +118,133 @@ function group(parts: THREE.Object3D[]): THREE.Group {
   return model;
 }
 
-// Spec 3D-6 and 2.4: a Mazerat going (dx, dy), 4 x 2 cells and 2 tall: its head on its face
-// half, the right half when it goes down-left, left or up-left, else the left half, and its
-// arrow in its spear half.
-export function mazeratModel(dx: number, dy: number): THREE.Object3D {
-  const face = dx < 0 ? 2 : 0;
-  return group([head(face, dx, dy, material), arrow(dx, dy, 3 - face, 1)]);
+// Spec 3D-6: a shape of the head's sprite, in its units (x 0-100 across, y 0-90 down from its
+// top), as a prism from `from` to `to` cells along the direction from the head's centre, which
+// is at the origin facing +x.
+function headPart(
+  points: readonly [number, number][],
+  from: number,
+  to: number,
+  colour: THREE.Material,
+): THREE.Mesh {
+  const geometry = new THREE.ExtrudeGeometry(
+    new THREE.Shape(
+      points.map(
+        ([x, y]) =>
+          new THREE.Vector2(-1 + x * HEAD_UNIT, HEAD_TALL / 2 - y * HEAD_UNIT),
+      ),
+    ),
+    { depth: to - from, bevelEnabled: false },
+  );
+  // The shape's (x, y) becomes (across, up), (z, y) here, and its depth runs along -x.
+  geometry.rotateY(-Math.PI / 2);
+  geometry.translate(to, 0, 0);
+  return new THREE.Mesh(geometry, colour);
 }
 
-// Spec 3D-6: a ghost going (dx, dy), the Mazerat's head alone, 2 x 2 x 2, at opacity 0.6.
-export function ghostModel(dx: number, dy: number): THREE.Object3D {
+// Spec 3D-6 and 3 (Mazerat): the head of 3 #3ddc5a with its shade facet, standing upright across
+// (dx, dy) and facing it, centred on the 2 x 2 cells whose top-left corner is at (x, 0), with its
+// eyes and glints unless they are shut, and its mouth open or shut.
+function head(
+  x: number,
+  dx: number,
+  dy: number,
+  { eyesShut, mouthOpen }: Face,
+  colour: (c: number) => THREE.Material,
+): THREE.Object3D {
+  const [dark, glint, white] = [DARK, GLINT, WHITE].map(colour);
+  const drop = mouthOpen ? MOUTH_DROP : 0;
+  const front = (points: [number, number][], out: number, c: THREE.Material) =>
+    headPart(points, 1, 1 + out, c);
+  const eyes = [
+    front(
+      [
+        [16, 28],
+        [44, 37],
+        [44, 50],
+        [16, 45],
+      ],
+      FACE_OUT,
+      dark,
+    ),
+    front(
+      [
+        [84, 28],
+        [56, 37],
+        [56, 50],
+        [84, 45],
+      ],
+      FACE_OUT,
+      dark,
+    ),
+    ...[37, 59].map((left) =>
+      front(
+        [
+          [left, 40],
+          [left + 4, 40],
+          [left + 4, 46],
+          [left, 46],
+        ],
+        FACE_TOP,
+        glint,
+      ),
+    ),
+  ];
+  const upper = [27, 39, 53, 65].map((left): [number, number][] => [
+    [left, 58],
+    [left + 8, 58],
+    [left + 4, 66],
+  ]);
+  const lower = [33, 55].map((left): [number, number][] => [
+    [left, 74 + drop],
+    [left + 6, 67 + drop],
+    [left + 12, 74 + drop],
+  ]);
+  const model = group([
+    headPart(roundedRect(0, 0, 100, 90, 8), -1, 1, colour(HEAD)),
+    headPart(
+      roundedRect(-0.5, 65.5, 101, 24.5, 6.5),
+      -1 - FACET_OUT,
+      1 + FACET_OUT,
+      colour(FACET),
+    ),
+    ...(eyesShut ? [] : eyes),
+    front(roundedRect(24, 58, 52, 16 + drop, 2), FACE_OUT, dark),
+    ...[...upper, ...lower].map((tooth) => front(tooth, FACE_TOP, white)),
+  ]);
+  model.position.set(x + 1, HEAD_TALL / 2, 1);
+  model.rotation.y = -Math.atan2(dy, dx);
+  return model;
+}
+
+// Spec 3D-6 and 2.4: a Mazerat going (dx, dy), 4 x 2 cells and 1.8 tall, with `face`: its head on
+// its face half, the right half when it goes down-left, left or up-left, else the left half, and
+// its arrow in its spear half, low enough not to hide the face.
+export function mazeratModel(
+  dx: number,
+  dy: number,
+  face: Face = PLAIN_FACE,
+): THREE.Object3D {
+  const x = dx < 0 ? 2 : 0;
+  return group([
+    head(x, dx, dy, face, material),
+    arrow(dx, dy, 3 - x, 1, MAZERAT_ARROW_Y),
+  ]);
+}
+
+// Spec 3D-6: a ghost going (dx, dy), the Mazerat's head alone on its 2 x 2 cells, at opacity 0.6,
+// with its eyes shut or not; its mouth never opens.
+export function ghostModel(
+  dx: number,
+  dy: number,
+  { eyesShut }: { readonly eyesShut: boolean } = PLAIN_FACE,
+): THREE.Object3D {
   return group([
     head(
       0,
       dx,
       dy,
+      { eyesShut, mouthOpen: false },
       (colour) =>
         new THREE.MeshLambertMaterial({
           color: colour,
@@ -279,7 +331,7 @@ export function vermazerShotModel(number: number): THREE.Object3D {
 // Spec 3D-6: a Mazerat's shot going (dx, dy), its arrow prism #8dffa6 centred on its 2 x 2
 // cells, 1 cell above the floor.
 export function mazeratShotModel(dx: number, dy: number): THREE.Object3D {
-  return group([arrow(dx, dy, 1, 1)]);
+  return group([arrow(dx, dy, 1, 1, SHOT_Y)]);
 }
 
 // Spec 3, Vermazer: its colours, besides the white and the pupils' dark.

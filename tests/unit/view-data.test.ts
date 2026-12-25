@@ -10,15 +10,21 @@ import {
 import { playOn as step } from "../play-on";
 import { aim, headingOf } from "../aim";
 
-// Spec 3D-11 (Modules), 3D-12.1 WP 04 and 3D-14: the view-only data that only the 2D view used
-// leaves `core/`: the direction of the last shot the Vermazer fired (where the 2D Vermazer's
-// pupils looked, `state.aim`) and which Mazerats fired on a tick (whose mouths opened,
-// `state.fired`). The game state has neither field, in a new game or after any tick.
+// Spec 3D-11 (Modules), 3D-12.1 WP 04 and WP 15f and 3D-14: the view-only data that only the 2D
+// view used leaves `core/`: the direction of the last shot the Vermazer fired (where the 2D
+// Vermazer's pupils looked, `state.aim`). The game state does not have that field, in a new game
+// or after any tick.
 //
 // The view-only data that the 3D view uses stays (3D-11): the identities of Mazerats and ghosts
 // (`state.nextId`, each Mazerat's `id`), the bursts (`state.bursts`), the Vermazer shot count
-// (`state.shotsFired`) and the slides (`state.motion`). The tests check that these are still
-// there, so that the removal takes only the two 2D-only fields.
+// (`state.shotsFired`), the slides (`state.motion`) and, from WP 15f, the identities of the
+// Mazerats whose shot appeared on the latest tick (`state.mazeratsFired`, for their mouths, see
+// tests/unit/mazerats-fired.test.ts). The tests check that these are there, so that the removal
+// takes only the 2D-only field.
+//
+// 6.3 rule 2, WP 15f: WP 04 also removed which Mazerats fired on a tick (`state.fired`), and these
+// tests checked that the game state had no field for it; WP 15f brings it back for the 3D view as
+// `state.mazeratsFired`.
 //
 // With nothing left of the last firing direction, two games that differ only in which way the
 // Vermazer's last shot went are the same game once that shot is gone.
@@ -39,12 +45,17 @@ const EIGHT: [name: string, d: Dir][] = [
 
 const FIRE_TICKS = 13; // ticks from one shot to the next, at least (2.5)
 
-// The two 2D-only fields (3D-11, Modules).
+// The 2D-only field (3D-11, Modules).
 const LAST_SHOT_DIRECTION = "aim";
-const MAZERATS_THAT_FIRED = "fired";
 
 // The view-only data the 3D view uses, which stays (3D-11, Modules).
-const KEPT = ["nextId", "bursts", "shotsFired", "motion"] as const;
+const KEPT = [
+  "nextId",
+  "bursts",
+  "shotsFired",
+  "motion",
+  "mazeratsFired",
+] as const;
 
 // Spec 3D-3: turns the Vermazer in `state` to face d and fires, so that the shot goes d.
 function fire(state: GameState, d: Dir): InputState {
@@ -76,7 +87,6 @@ function expectNoTwoDFields(state: GameState, what: string): void {
     expect(state, `${what}: keeps ${field}`).toHaveProperty(field);
   }
   expect(state, what).not.toHaveProperty(LAST_SHOT_DIRECTION);
-  expect(state, what).not.toHaveProperty(MAZERATS_THAT_FIRED);
 }
 
 describe("3D-11 Modules: the game state no longer keeps the 2D-only view data", () => {
@@ -87,7 +97,7 @@ describe("3D-11 Modules: the game state no longer keeps the 2D-only view data", 
     [2026, "Z9"],
     [2 ** 32 - 1, "C3"],
   ])(
-    "a new game (seed %d, %s) has neither the last firing direction nor the Mazerats that fired",
+    "a new game (seed %d, %s) has no last firing direction, and keeps the view-only data of the 3D view",
     (seed, skill) => {
       expectNoTwoDFields(createGame(seed, skill), "new game");
     },
@@ -135,7 +145,7 @@ describe("3D-11 Modules: the game state no longer keeps the 2D-only view data", 
     }
   });
 
-  it("a game in which Mazerats fire never keeps which Mazerats fired, and keeps their identities", () => {
+  it("a game in which Mazerats fire keeps which Mazerats' shots appeared by their identities, and never the last firing direction", () => {
     // A whole game at A9, the Vermazer standing still with lives enough to play on, until
     // Mazerats' shots have appeared on 20 ticks.
     let state: GameState = { ...createGame(3, "A9"), lives: 1000 };
@@ -149,6 +159,10 @@ describe("3D-11 Modules: the game state no longer keeps the 2D-only view data", 
       expectNoTwoDFields(state, `tick ${tick}`);
       for (const m of state.mazerats) {
         expect(m, `tick ${tick}: a Mazerat's identity`).toHaveProperty("id");
+      }
+      const ids = state.mazerats.map((m) => m.id);
+      for (const id of state.mazeratsFired) {
+        expect(ids, `tick ${tick}: a Mazerat that fired`).toContain(id);
       }
     }
     // Guard: Mazerats fired on many ticks, so each of those ticks was checked.

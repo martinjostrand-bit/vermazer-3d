@@ -29,6 +29,8 @@ export function pageOptions(
 // reason (3D-6, Plasma). `inPlay` is whether the Vermazer is in play after each tick run, in
 // order, since X-ray counts its energy in ticks (3D-10). `died` is the state after the last tick
 // run that the Vermazer died on, since a frame can also hold its respawn (3D-7, Direction).
+// `states` are the states after each tick run, in order, since the faces read each tick's
+// Mazerats that fired (3D-6, Blinking and mouth).
 export function advanceGame(
   state: GameState,
   input: InputState | (() => InputState),
@@ -43,6 +45,7 @@ export function advanceGame(
   mazeratsKilled: Point[];
   inPlay: boolean[];
   died?: GameState;
+  states: GameState[];
 } {
   let current = state;
   let previous: GameState | undefined;
@@ -51,11 +54,13 @@ export function advanceGame(
   const wallContacts: WallContact[] = [];
   const mazeratsKilled: Point[] = [];
   const inPlay: boolean[] = [];
+  const states: GameState[] = [];
   let died: GameState | undefined;
   while (time >= TICK_MS) {
     if (!current.cleared && !current.gameOver) {
       previous = current;
       current = step(current, typeof input === "function" ? input() : input);
+      states.push(current);
       inPlay.push(current.respawn === 0);
       if (current.death !== previous.death) died = current;
       wallContacts.push(...current.wallContacts);
@@ -77,6 +82,7 @@ export function advanceGame(
     mazeratsKilled,
     inPlay,
     died,
+    states,
   };
 }
 

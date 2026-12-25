@@ -18,6 +18,7 @@ import {
   type Fade,
   type Ring,
 } from "./effects";
+import { faceOf, type Faces } from "./faces";
 import {
   ghostModel,
   mazeratModel,
@@ -97,7 +98,8 @@ export interface Effect extends Point {
 // explosions of its destroyed nests, the bursts of its ghosts going (dx, dy), the wall blasts at
 // its shots' wall contacts facing (dx, dy) and the explosions of its Mazerats at their face halves
 // (3D-6, Effects), whether X-ray is on and the wall surfaces' opacity (3D-10), and the walls
-// turned see-through by the death and respawn view (3D-6, Effects).
+// turned see-through by the death and respawn view (3D-6, Effects), and the faces of its Mazerats
+// and ghosts (3D-6, Blinking and mouth).
 export interface GameFrame {
   readonly previous: GameState;
   readonly current: GameState;
@@ -110,6 +112,7 @@ export interface GameFrame {
   readonly xray: boolean;
   readonly wallOpacity: number;
   readonly seeThrough: readonly Fade[];
+  readonly faces: Faces;
 }
 
 // Spec 3D-6, Wrap-around: `at` in the copy of the maze nearest the camera at `view`.
@@ -445,15 +448,21 @@ export function createRenderer(
         if (core) core.visible = lit;
       }
     }
-    current.mazerats.forEach(({ dx, dy }, i) => {
+    current.mazerats.forEach(({ dx, dy, id }, i) => {
+      const face = faceOf(game.faces, id);
       figure(
-        `mazerat ${dx} ${dy}`,
-        () => mazeratModel(dx, dy),
+        `mazerat ${dx} ${dy} ${face.eyesShut} ${face.mouthOpen}`,
+        () => mazeratModel(dx, dy, face),
         drawn.mazerats[i],
       );
     });
-    current.ghosts.forEach(({ dx, dy }, i) => {
-      figure(`ghost ${dx} ${dy}`, () => ghostModel(dx, dy), drawn.ghosts[i]);
+    current.ghosts.forEach(({ dx, dy, id }, i) => {
+      const face = faceOf(game.faces, id);
+      figure(
+        `ghost ${dx} ${dy} ${face.eyesShut}`,
+        () => ghostModel(dx, dy, face),
+        drawn.ghosts[i],
+      );
     });
     current.mazeratShots.forEach(({ dx, dy }, i) => {
       place(
