@@ -30,6 +30,12 @@ const MODELS: readonly [name: string, make: () => THREE.Object3D][] = [
   ["Vermazer", () => vermazerModel(0)],
 ];
 
+// Spec 3D-11, Previews, and 3D-6 (Blinking and mouth): the models `?preview=models` shows, in its
+// order, each with its name, with their eyes open and their mouths shut.
+export function previewModels(): [name: string, model: THREE.Object3D][] {
+  return MODELS.map(([name, make]) => [name, make()]);
+}
+
 // The models are in 2 rows of 9 slots, each slot 7 cells wide, and seen from the front, tilted
 // toward the camera so that their tops show; they turn at 0.5 radians per second.
 const COLUMNS = 9;
@@ -55,11 +61,10 @@ export function showModels(
   scene.add(sun);
 
   // Each model turns about its centre, in a slot tilted toward the camera.
-  const slots = MODELS.map(([name, make]) => {
+  const slots = previewModels().map(([name, model]) => {
     const item = document.createElement("li");
     item.textContent = name;
     names.append(item);
-    const model = make();
     model.position.sub(
       new THREE.Box3().setFromObject(model).getCenter(new THREE.Vector3()),
     );

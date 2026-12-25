@@ -30,6 +30,7 @@ import {
   type DeathView,
   type Fade,
 } from "./render/effects";
+import { newFaces, stepFaces } from "./render/faces";
 import { flashAngle, flashBand, flashOpacity, hudText } from "./render/hud";
 import { drawRadar, radarDots, radarSize } from "./render/radar";
 import { createRenderer, type GameFrame } from "./render/scene";
@@ -75,6 +76,8 @@ let wallBlasts: GameFrame["wallBlasts"] = [];
 let mazeratExplosions: GameFrame["mazeratExplosions"] = [];
 let deathView: DeathView | undefined;
 let seeThrough: Fade[] = [];
+// Spec 3D-6, Blinking and mouth: the game's Mazerats' and ghosts' faces.
+let faces = newFaces(0);
 // Spec 3D-10: the game's X-ray and the wall surfaces' opacity.
 let xray = newXray();
 let wallOpacity = 1;
@@ -128,6 +131,8 @@ function startGame(level: string, campaign?: number): void {
     Math.floor(Math.random() * 2 ** 32),
   );
   state = createGame(seed, level);
+  // Spec 3D-6: the blinks are seeded once per game, apart from the game's PRNG.
+  faces = newFaces(Math.floor(Math.random() * 2 ** 32));
   xray = newXray();
   wallOpacity = 1;
   seeThrough = [];
@@ -279,6 +284,7 @@ function playFrame(time: number, current: GameState): void {
   previous = result.previous ?? previous ?? current;
   state = result.state;
   carriedMs = result.carriedMs;
+  for (const after of result.states) faces = stepFaces(faces, after);
   // Spec 3D-10: one X-ray step for each tick that ran, so none while paused.
   const held = xrayHeld(controls);
   for (const play of result.inPlay) xray = stepXray(xray, held, play);
@@ -335,6 +341,7 @@ function playFrame(time: number, current: GameState): void {
     xray: xray.on,
     wallOpacity,
     seeThrough,
+    faces,
   });
   // Spec 3D-9: out of play, the core keeps the Vermazer where it died, so the radar stays there.
   const { diameter } = radarSize(window.innerHeight);

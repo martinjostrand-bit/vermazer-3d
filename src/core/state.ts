@@ -156,6 +156,9 @@ export interface GameState {
   /** Spec 3D-6: the face halves of the Mazerats killed by shots on this tick, leaving no ghost,
    * for drawing their explosions. The rules never read it. */
   readonly mazeratsKilled: readonly Point[];
+  /** Spec 3D-6: the identities of the Mazerats whose shot appeared on this tick, for opening
+   * their mouths. The rules never read it. */
+  readonly mazeratsFired: readonly number[];
   /** Spec 3D-7: the Vermazer's last death, for drawing the death flash; undefined before the
    * first. The rules never read it. */
   readonly death?: Death;
@@ -211,6 +214,7 @@ export function createGame(
     bursts: [],
     wallContacts: [],
     mazeratsKilled: [],
+    mazeratsFired: [],
   };
 }
 
@@ -231,12 +235,12 @@ export function createGame(
 // tick. The steps of the Mazerats, ghosts and Mazerats' shots are kept for drawing them (3D-6);
 // each new Mazerat and ghost gets its own identity. The position of a ghost that bursts is kept
 // for drawing it, and so are the wall contacts of the Vermazer's shots and the face halves of the
-// Mazerats killed by shots, except those that leave a ghost (3D-6, Plasma), and so are the cause
-// and the killer's centre of a death, until the next death (3D-7). Spec 2.7: the Vermazer's shots
-// score their kills, and on the tick the last nest, Mazerat and ghost go, the level is cleared
-// and the bonus added. Spec 2.2: the game is over at the end of the 120th tick after the last
-// death, unless the level is cleared on or before it. A game that is won or over is returned
-// unchanged.
+// Mazerats killed by shots, except those that leave a ghost (3D-6, Plasma), and the identities of
+// the Mazerats whose shot appeared (3D-6, Blinking and mouth), and so are the cause and the
+// killer's centre of a death, until the next death (3D-7). Spec 2.7: the Vermazer's shots score
+// their kills, and on the tick the last nest, Mazerat and ghost go, the level is cleared and the
+// bonus added. Spec 2.2: the game is over at the end of the 120th tick after the last death,
+// unless the level is cleared on or before it. A game that is won or over is returned unchanged.
 export function step(state: GameState, input: InputState): GameState {
   if (state.cleared || state.gameOver) return state;
   const { maze } = state;
@@ -462,6 +466,7 @@ export function step(state: GameState, input: InputState): GameState {
     mazeratsKilled: state.mazerats
       .filter((s, i) => mazeratHit(i) && !leavesGhost(s, i))
       .map((s) => faceHalf(maze, s)),
+    mazeratsFired: fired.fired,
   };
   if (shot === undefined) {
     return {

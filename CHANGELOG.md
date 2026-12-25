@@ -4,9 +4,10 @@
 
 - The floor has a faint grid along the cell edges in the wall-edge blue, stronger every 4 cells, and the sky a still field of 400 stars, so speed and turning read in first person.
 - The Vermazer's blue shot is a spiked sphere, and the yellow sphere shot is smaller.
-- Mazerats and ghosts have round sphere heads with eyes, pupils, a mouth and a band; the spear half stays an arrow.
+- Mazerats and ghosts have the square, angry head of Vermaze 82 as a model, turned to their direction, with its shade facet, eyes, glints, mouth and teeth on the front. They blink now and then, and a Mazerat opens its mouth when its shot appears. The spear half stays an arrow, lowered so it does not hide the face.
 - A shot touching a wall makes a glowing blue plasma blast, and a Mazerat killed by a shot a glowing green plasma explosion.
-- On a death the camera glides out behind and above the Vermazer, which dissolves into cubes and builds up again where it respawns, with the walls in between see-through, before the camera glides back into first person.
+- On a death the camera glides out behind and above the Vermazer, which dissolves into cubes and builds up again where it respawns, with the walls in between see-through, before the camera glides back into first person. The view is slow enough to follow: 1.2 s to glide out and dissolve, and 1.4 s to build up and glide back.
+- From M4: a status line in the top-left corner shows the score, lives, skill level, nests and enemies left (the HUD), a red death flash along the screen's edge shows where the kill came from, and at the letters A to E the maze guide marks the doorway toward the nearest nest with a glowing strip on the floor.
 
 ## 0.4.0 – unreleased – M3, Radar and X-ray
 
