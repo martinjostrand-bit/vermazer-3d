@@ -1,4 +1,10 @@
-import { levelSkill } from "./core/campaign";
+import {
+  CAMPAIGN_LEVELS,
+  campaignTotals,
+  levelSkill,
+  levelStats,
+  type LevelStats,
+} from "./core/campaign";
 import { TICK_MS } from "./core/loop";
 import { generateMaze } from "./core/maze";
 import { isSkill } from "./core/skill";
@@ -36,23 +42,42 @@ import { drawRadar, radarDots, radarSize } from "./render/radar";
 import { createRenderer, type GameFrame } from "./render/scene";
 import { cameraView, driftView } from "./render/view";
 import { fadeWalls, xrayMeter } from "./render/xray";
+import {
+  bestFrom,
+  celebrationText,
+  levelText,
+  panelLines,
+  rowOpacity,
+  screenKey,
+  type StatisticsText,
+} from "./screens";
 
-// Spec 3D-5, 4.3 and 3D-12 (interim behaviour): the page opens on the splash screen, over the
-// drift through the maze of seed 1. Enter or a click there starts a game at the skill level
-// shown, and Space a campaign at A1, each with the seed from `?seed=N` or a new one of the
-// page's own; the game runs in a fixed-tick loop on `requestAnimationFrame`, with the controls
-// and pause of 3D-4, until it is won or over and the splash shows again. Pause belongs to the
+// Spec 3D-5 and 4.3: the page opens on the splash screen, over the drift through the maze of seed
+// 1. Enter or a click there starts a game at the skill level shown, and Space a campaign at A1,
+// each with the seed from `?seed=N` or a new one of the page's own; the game runs in a fixed-tick
+// loop on `requestAnimationFrame`, with the controls and pause of 3D-4, until it is won or over
+// and its panel shows, or in a campaign the level or celebration screen. Pause belongs to the
 // page loop, which runs no tick while paused (3).
 const SENSITIVITY_KEY = "vermazer-3d.sensitivity";
 const SKILL_KEY = "vermazer-3d.skill";
+// Spec 3, High score: followed by the skill level, or by "campaign" for the best campaign score.
+const BEST_KEY = "vermazer-3d.best.";
+// Spec 2.11: how long a cleared campaign level stays drawn.
+const CLEARED_MS = 600;
 const DRIFT_MAZE = generateMaze(1);
 
 const canvas = document.getElementById("game") as HTMLCanvasElement;
 const splash = document.getElementById("splash") as HTMLElement;
-const prompt = document.getElementById("prompt") as HTMLElement;
 const shownSkill = document.getElementById("skill") as HTMLElement;
+const shownBest = document.getElementById("best") as HTMLElement;
+const shownCampaignBest = document.getElementById(
+  "campaign-best",
+) as HTMLElement;
 const shownVersion = document.getElementById("version") as HTMLElement;
 const overlay = document.getElementById("paused") as HTMLElement;
+const panelShown = document.getElementById("panel") as HTMLElement;
+const levelShown = document.getElementById("level") as HTMLElement;
+const celebrationShown = document.getElementById("celebration") as HTMLElement;
 const slider = document.getElementById("sensitivity") as HTMLInputElement;
 const shown = document.getElementById("sensitivity-value") as HTMLElement;
 const radarShown = document.getElementById("radar") as HTMLCanvasElement;
@@ -61,10 +86,23 @@ const hudShown = document.getElementById("hud") as HTMLElement;
 const flashShown = document.getElementById("flash") as HTMLElement;
 const draw = createRenderer(canvas);
 
-// The game played, or undefined while the splash screen shows, and its campaign level's number in
-// a campaign.
+// The screen shown (3D-5); "play" also while paused and in the 600 ms after a campaign level's
+// clear.
+type Screen = "splash" | "play" | "panel" | "level" | "celebration";
+let screen: Screen = "splash";
+// The frame time of the first frame of a screen over the drift, and the time since then.
+let screenStart: number | undefined;
+let screenMs = 0;
+// Spec 3.4, Intro: the level or celebration screen's rows, which fade in.
+let rows: HTMLElement[] = [];
+// The game played, or undefined on the splash screen, and as it started, and its campaign
+// level's number in a campaign, with the statistics of the campaign's levels cleared so far.
 let state: GameState | undefined;
+let started: GameState | undefined;
 let campaignLevel: number | undefined;
+let levelsCleared: LevelStats[] = [];
+// Spec 2.11: the frame time of the first frame drawn after a campaign level's clear.
+let clearedAt: number | undefined;
 let previous: GameState | undefined;
 let carriedMs = 0;
 let lastTime: number | undefined;
@@ -83,7 +121,6 @@ let xray = newXray();
 let wallOpacity = 1;
 // Spec 3D-7, Death flash: the angle of the last death's flash and the frame time it began.
 let flash: { angle: number; start: number } | undefined;
-let splashTime: number | undefined;
 let controls = newControls();
 let paused = false;
 let sensitivity = sensitivityFrom(readStored(SENSITIVITY_KEY));
@@ -120,42 +157,118 @@ function setSensitivity(value: number): void {
   store(SENSITIVITY_KEY, String(value));
 }
 
+function readBest(name: string): number {
+  return bestFrom(readStored(BEST_KEY + name));
+}
+
+// Spec 3, High score: stores `score` if it is strictly higher than the best, and gives the best
+// stored before it.
+function storeBest(name: string, score: number): number {
+  const best = readBest(name);
+  if (score > best) store(BEST_KEY + name, String(score));
+  return best;
+}
+
+// Spec 3D-5: shows the screen `next`, with its time from 0 (3.1, 3.4).
+function show(next: Screen): void {
+  screen = next;
+  screenStart = undefined;
+  screenMs = 0;
+  splash.hidden = next !== "splash";
+  panelShown.hidden = next !== "panel";
+  levelShown.hidden = next !== "level";
+  celebrationShown.hidden = next !== "celebration";
+  const drawn = gameDrawn();
+  radarShown.hidden = !drawn;
+  meterShown.hidden = !drawn;
+  hudShown.hidden = !drawn;
+  if (!drawn) flashShown.hidden = true;
+}
+
+// Whether the screen shown is over the game, not over the drift.
+function gameDrawn(): boolean {
+  return screen === "play" || screen === "panel";
+}
+
+// Whether a game is being played: not paused, won or over.
+function playing(): boolean {
+  return screen === "play" && !paused && !state?.cleared;
+}
+
+// Spec 3, design principle 6: a new game, or leaving one, drops the earlier one's effects, and the
+// mouse turn it had not yet given to a tick (3D-4), so that the next one starts at its own heading.
+function dropGame(): void {
+  controls = { ...controls, turn: 0 };
+  state = undefined;
+  previous = undefined;
+  carriedMs = 0;
+  lastTime = undefined;
+  clearedAt = undefined;
+  explosions = [];
+  bursts = [];
+  wallBlasts = [];
+  mazeratExplosions = [];
+  seeThrough = [];
+  flash = undefined;
+}
+
 // Spec 3D-5: a game at the skill level `level`, with the seed from `?seed=N` or a new one. A game
 // started at the skill level shown stores it as the last one started; a campaign's, at its level
-// number `campaign`, does not (2.11).
-function startGame(level: string, campaign?: number): void {
+// number `campaign` and starting at the campaign score `score`, does not (2.11).
+function startGame(level: string, campaign?: number, score = 0): void {
   if (campaign === undefined) store(SKILL_KEY, level);
+  dropGame();
   campaignLevel = campaign;
-  const { seed } = pageOptions(
+  const { seed, won } = pageOptions(
     location.search,
     Math.floor(Math.random() * 2 ** 32),
   );
-  state = createGame(seed, level);
+  const game = createGame(seed, level, score);
+  state = won ? { ...game, nests: [] } : game;
+  started = state;
   // Spec 3D-6: the blinks are seeded once per game, apart from the game's PRNG.
   faces = newFaces(Math.floor(Math.random() * 2 ** 32));
   xray = newXray();
   wallOpacity = 1;
-  seeThrough = [];
-  flash = undefined;
-  splash.hidden = true;
-  radarShown.hidden = false;
-  meterShown.hidden = false;
-  hudShown.hidden = false;
+  show("play");
   requestLock();
+}
+
+function startCampaign(): void {
+  levelsCleared = [];
+  startGame(levelSkill(1), 1);
 }
 
 // Spec 3, Title: a letter A-Z, in either case, sets the skill level's letter, a digit 1-9 its
 // digit; Enter starts a game at it and Space a campaign at A1. Other keys do nothing.
 function splashKey(key: string): void {
   if (key === "Enter") startGame(skill);
-  else if (key === " ") startGame(levelSkill(1), 1);
+  else if (key === " ") startCampaign();
   else if (/^[a-z]$/i.test(key)) skill = key.toUpperCase() + skill[1];
   else if (/^[1-9]$/.test(key)) skill = skill[0] + key;
-  shownSkill.textContent = skill;
+  showSkill();
 }
 
-// Spec 3.1, Blinking text: the prompt's opacity falls from 1 to 0.15 over 800 ms and rises back
-// over 800 ms, `ms` after the splash showed.
+function showSkill(): void {
+  shownSkill.textContent = skill;
+  shownBest.textContent = String(readBest(skill));
+}
+
+// Spec 3D-5: the panel's and the level and celebration screens' keys (2.8, 3.4).
+function endKey(on: "panel" | "level" | "celebration", key: string): void {
+  const action = screenKey(on, key, screenMs);
+  if (action === "splash") leaveGame();
+  if (action !== "play") return;
+  if (campaignLevel === undefined) startGame(skill);
+  else if (on === "panel") startCampaign();
+  else {
+    const next = campaignLevel + 1;
+    startGame(levelSkill(next), next, state?.score);
+  }
+}
+
+// Spec 3.1, Blinking text: a prompt's opacity falls from 1 to 0.15 over 800 ms and rises back
+// over 800 ms, `ms` after its screen showed.
 function blink(ms: number): number {
   const phase = ms % 1600;
   return 1 - (0.85 * Math.min(phase, 1600 - phase)) / 800;
@@ -181,13 +294,25 @@ function resume(): void {
   requestLock();
 }
 
+// Spec 3D-5, Paused overlay: Q goes to the splash.
+function quit(): void {
+  paused = false;
+  overlay.hidden = true;
+  leaveGame();
+}
+
 window.addEventListener("keydown", (event) => {
   controls = pressKey(controls, event.key);
-  if (state === undefined) {
+  const key = event.key.toLowerCase();
+  if (screen === "splash") {
     if (!event.repeat) splashKey(event.key);
-  } else if (!event.repeat && event.key.toLowerCase() === "p") {
+  } else if (screen !== "play") {
+    if (!event.repeat) endKey(screen, event.key);
+  } else if (!event.repeat && key === "p") {
     if (paused) resume();
-    else pause();
+    else if (playing()) pause();
+  } else if (!event.repeat && key === "q") {
+    if (paused) quit();
   } else if (paused && event.key === "ArrowRight") {
     event.preventDefault();
     setSensitivity(stepSensitivity(sensitivity, 1));
@@ -206,11 +331,11 @@ window.addEventListener("mousedown", (event) => {
   controls = pressButton(controls, event.button);
   if (event.button !== 0) return;
   const target = event.target as Element;
-  if (state === undefined) {
+  if (screen === "splash") {
     if (!target.closest("a")) startGame(skill);
   } else if (paused) {
     if (!target.closest("label")) resume();
-  } else if (document.pointerLockElement !== canvas) {
+  } else if (playing() && document.pointerLockElement !== canvas) {
     requestLock();
   }
 });
@@ -218,11 +343,7 @@ window.addEventListener("mouseup", (event) => {
   controls = releaseButton(controls, event.button);
 });
 window.addEventListener("mousemove", (event) => {
-  if (
-    state !== undefined &&
-    !paused &&
-    document.pointerLockElement === canvas
-  ) {
+  if (playing() && document.pointerLockElement === canvas) {
     controls = moveMouse(controls, event.movementX, sensitivity);
   }
 });
@@ -237,18 +358,21 @@ slider.addEventListener("input", () => {
   setSensitivity(sensitivityFrom(slider.value));
 });
 
-// Spec 3D-4: losing the lock while a game is played pauses it.
+// Spec 3D-4: losing the lock while a game is played pauses it. A lock granted only once the game
+// is paused or has ended is given back, as it would take Esc from the page.
 document.addEventListener("pointerlockchange", () => {
-  if (state !== undefined && !paused && document.pointerLockElement === null) {
-    pause();
-  }
+  const lost = document.pointerLockElement === null;
+  if (playing() && lost) pause();
+  else if (!playing() && !lost) document.exitPointerLock();
 });
 
 function frame(time: number): void {
-  if (state === undefined) {
-    // Spec 3D-5: the splash's time starts at its first frame.
-    splashTime ??= time;
-    prompt.style.opacity = String(blink(time - splashTime));
+  if (clearedAt !== undefined && time - clearedAt >= CLEARED_MS) showCleared();
+  if (state === undefined || !gameDrawn()) {
+    // Spec 3D-5, 3.1 and 3.4: a screen's time starts at its first frame.
+    screenStart ??= time;
+    screenMs = time - screenStart;
+    showFades();
     deathView = nextDeathView(
       deathView,
       undefined,
@@ -258,7 +382,7 @@ function frame(time: number): void {
     );
     draw(
       DRIFT_MAZE,
-      deathFrame(deathView, driftView(DRIFT_MAZE, time - splashTime), time),
+      deathFrame(deathView, driftView(DRIFT_MAZE, screenMs), time),
     );
   } else {
     playFrame(time, state);
@@ -269,8 +393,8 @@ function frame(time: number): void {
 function playFrame(time: number, current: GameState): void {
   const elapsedMs = time - (lastTime ?? time);
   lastTime = time;
-  // No tick runs while paused. Each tick takes its own input, so the mouse turn goes to the
-  // next tick only (3D-4).
+  // No tick runs while paused or once the game has ended, when it stays drawn as it was (2.11).
+  // Each tick takes its own input, so the mouse turn goes to the next tick only (3D-4).
   const result = advanceGame(
     current,
     () => {
@@ -279,7 +403,7 @@ function playFrame(time: number, current: GameState): void {
       return next.input;
     },
     carriedMs,
-    paused ? 0 : elapsedMs,
+    playing() ? elapsedMs : 0,
   );
   previous = result.previous ?? previous ?? current;
   state = result.state;
@@ -354,7 +478,13 @@ function playFrame(time: number, current: GameState): void {
   showMeter(diameter);
   hudShown.textContent = hudText(state, campaignLevel);
   showFlash(time);
-  if (state.cleared || state.gameOver) showSplash();
+  if (screen !== "play") return;
+  if (state.gameOver || (state.cleared && campaignLevel === undefined)) {
+    showPanel(state);
+  } else if (state.cleared && clearedAt === undefined) {
+    clearedAt = time;
+    document.exitPointerLock?.();
+  }
 }
 
 // Spec 3D-10, Meter: the X-ray energy under the radar, as wide as it.
@@ -383,32 +513,102 @@ function showFlash(time: number): void {
   flashShown.style.opacity = String(opacity);
 }
 
-// Spec 3D-12 (until WP 17): a game that is won or over returns to the splash, which shows the last
-// skill level shown, with its time from 0 again (3.1). The page exits the lock, which does not
-// pause (3D-4).
-function showSplash(): void {
-  state = undefined;
-  previous = undefined;
-  carriedMs = 0;
-  lastTime = undefined;
-  splashTime = undefined;
-  explosions = [];
-  bursts = [];
-  wallBlasts = [];
-  mazeratExplosions = [];
-  seeThrough = [];
-  flash = undefined;
-  splash.hidden = false;
-  radarShown.hidden = true;
-  meterShown.hidden = true;
-  hudShown.hidden = true;
-  flashShown.hidden = true;
+function textElement(tag: string, text: string): HTMLElement {
+  const element = document.createElement(tag);
+  element.textContent = text;
+  return element;
+}
+
+// The lines of a screen, the first as its heading.
+function lineElements(lines: string[]): HTMLElement[] {
+  return lines.map((line, i) => textElement(i === 0 ? "h1" : "p", line));
+}
+
+// Spec 3D-5, Won and game-over panels: over the game `game`, whose score is stored if it is a new
+// best (3, High score). The page exits the lock, which does not pause (3D-4).
+function showPanel(game: GameState): void {
+  const best = storeBest(
+    campaignLevel === undefined ? game.skill : "campaign",
+    game.score,
+  );
+  panelShown.replaceChildren(
+    ...lineElements(panelLines(game, best, campaignLevel)),
+  );
+  show("panel");
   document.exitPointerLock?.();
 }
 
+// Spec 2.11 and 3.4: the level screen after a campaign level's clear, or after the last level the
+// celebration screen, which stores a new best campaign score.
+function showCleared(): void {
+  clearedAt = undefined;
+  if (!state || !started || campaignLevel === undefined) return;
+  const stats = levelStats(started, state);
+  levelsCleared.push(stats);
+  if (campaignLevel < CAMPAIGN_LEVELS) {
+    showStatistics("level", levelText(campaignLevel, stats, state.score));
+  } else {
+    const best = storeBest("campaign", state.score);
+    const text = celebrationText(campaignTotals(levelsCleared), best);
+    showStatistics("celebration", text, text.newBest);
+  }
+}
+
+// Spec 3.4: the level or celebration screen, with its lines, statistic rows, "New best!" when
+// `newBest`, and prompt.
+function showStatistics(
+  next: "level" | "celebration",
+  text: StatisticsText,
+  newBest = false,
+): void {
+  rows = text.rows.map(([label, value]) => {
+    const row = document.createElement("div");
+    row.append(textElement("dt", label), textElement("dd", value));
+    return row;
+  });
+  const list = document.createElement("dl");
+  list.append(...rows);
+  const prompt = textElement("p", "PRESS SPACE TO CONTINUE");
+  prompt.className = "prompt";
+  const lines = [...lineElements(text.headings), list];
+  if (newBest) {
+    const best = textElement("p", "New best!");
+    best.className = "best";
+    rows.push(best);
+    lines.push(best);
+  }
+  const shownScreen = next === "level" ? levelShown : celebrationShown;
+  shownScreen.replaceChildren(...lines, prompt);
+  show(next);
+}
+
+// Spec 3.1 and 3.4: the blinking prompt and the rows fading in, at the screen's time.
+function showFades(): void {
+  for (const prompt of document.querySelectorAll<HTMLElement>(".prompt")) {
+    prompt.style.opacity = String(blink(screenMs));
+  }
+  if (screen !== "level" && screen !== "celebration") return;
+  for (const [k, row] of rows.entries()) {
+    row.style.opacity = String(rowOpacity(screen, k, screenMs));
+  }
+}
+
+// Spec 3D-5: leaves the game, or a campaign, for the splash, which shows the last skill level
+// shown. A campaign left keeps its score if it is a new best (2.11).
+function leaveGame(): void {
+  if (state && campaignLevel !== undefined) storeBest("campaign", state.score);
+  dropGame();
+  showSplash();
+}
+
+function showSplash(): void {
+  showSkill();
+  shownCampaignBest.textContent = String(readBest("campaign"));
+  show("splash");
+}
+
 showSensitivity();
-shownSkill.textContent = skill;
 shownVersion.textContent = `v${__APP_VERSION__}`;
 // The splash shows only now that its keys and clicks have listeners, so none is lost.
-splash.hidden = false;
+showSplash();
 requestAnimationFrame(frame);

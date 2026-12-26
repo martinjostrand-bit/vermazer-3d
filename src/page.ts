@@ -8,14 +8,19 @@ import { step, type GameState, type InputState } from "./core/state";
 const MAX_SEED = 2 ** 32 - 1;
 
 // Spec 4.3: the page's options from its URL's query string. Without a valid `?seed=N` the
-// seed is `randomSeed`, drawn by the page.
+// seed is `randomSeed`, drawn by the page. `won` is `?won=1`, for tests: every game starts with
+// no nests, so it is won on its first tick.
 export function pageOptions(
   search: string,
   randomSeed: number,
-): { seed: number } {
-  const value = new URLSearchParams(search).get("seed") ?? "";
+): { seed: number; won: boolean } {
+  const options = new URLSearchParams(search);
+  const value = options.get("seed") ?? "";
   const seed = /^\d+$/.test(value) ? Number(value) : Infinity;
-  return { seed: seed <= MAX_SEED ? seed : randomSeed };
+  return {
+    seed: seed <= MAX_SEED ? seed : randomSeed,
+    won: options.get("won") === "1",
+  };
 }
 
 // Spec 4.3: the accumulator loop of `advance` (core/loop.ts) for the page's game: one step for

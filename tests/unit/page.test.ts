@@ -17,7 +17,8 @@ import * as page from "../../src/page";
 // - `pageOptions(search, randomSeed)` reads the page's options from its URL's query string
 //   (`location.search`, such as "?seed=42"). Its `seed` is N for `?seed=N` with N a whole number
 //   from 0 to 2^32 - 1; without it, or with any other value, it is `randomSeed`, the seed the
-//   page drew from its own random source (4.3).
+//   page drew from its own random source (4.3). Its `won` is true for `?won=1` and false without it
+//   or with any other value (4.3; 3D-12.1 WP 17).
 // - `advanceGame(state, input, carriedMs, elapsedMs)` is the page's fixed-tick loop of 4.3,
 //   which ends the interim walk (3D-12, until WP 12; 3D-12.1 WP 12: games start with nests and
 //   Mazerats). Like `advance` in `src/core/loop.ts`, it runs one `step` for every whole
@@ -63,6 +64,27 @@ describe("4.3 ?seed=N: the page's seed from its URL", () => {
     expect(page.pageOptions(search, 999).seed).toBe(999);
     expect(page.pageOptions(search, 0).seed).toBe(0);
     expect(page.pageOptions(search, UINT32_MAX).seed).toBe(UINT32_MAX);
+  });
+});
+
+describe("4.3 ?won=1: the page's option from its URL", () => {
+  it.each(["?won=1", "?seed=7&won=1", "?won=1&seed=7"])(
+    "is on for %s",
+    (search) => {
+      expect(page.pageOptions(search, 999)).toHaveProperty("won", true);
+    },
+  );
+
+  it.each(["", "?seed=1", "?won=", "?won=0", "?won=2", "?won=11", "?won=true"])(
+    "is off for %j",
+    (search) => {
+      expect(page.pageOptions(search, 999)).toHaveProperty("won", false);
+    },
+  );
+
+  it("leaves the seed as it is", () => {
+    expect(page.pageOptions("?won=1&seed=7", 999).seed).toBe(7);
+    expect(page.pageOptions("?won=1", 999).seed).toBe(999);
   });
 });
 
