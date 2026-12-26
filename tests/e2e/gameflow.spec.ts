@@ -524,20 +524,48 @@ test.describe("3D-3 Start and respawn, 3D-4 Mouse turning, 3D-5 Flow: a game aft
         style:
           "* { visibility: hidden !important; } #game { visibility: visible !important; }",
       });
-    await page.mouse.move(100, 300);
+    // The browser may give the page a mouse movement only after `mouse.move` is done. This moves
+    // the mouse to column `x` and waits until the page has had the movement: its own listener comes
+    // before the one that counts here.
+    await page.evaluate(() => {
+      const counted = window as unknown as { __mouseX?: number };
+      window.addEventListener("mousemove", (event) => {
+        counted.__mouseX = event.clientX;
+      });
+    });
+    const moveMouse = async (x: number): Promise<void> => {
+      await page.mouse.move(x, 300);
+      await expect
+        .poll(() =>
+          page.evaluate(
+            () => (window as unknown as { __mouseX?: number }).__mouseX,
+          ),
+        )
+        .toBe(x);
+    };
+    await moveMouse(100);
     await page.keyboard.press("Enter");
-    await frames(page, 3);
     await expect(prompt(page)).toBeHidden();
+    await frames(page, 3);
     expect(await locked(page)).toBe(true);
-    const start = await view();
+    // The last frame drawn, once it shows.
+    let start = await view();
+    await expect
+      .poll(async () => {
+        const last = start;
+        await page.waitForTimeout(200);
+        start = await view();
+        return start.equals(last);
+      })
+      .toBe(true);
 
     // With the lock, the mouse turns the game played.
-    await page.mouse.move(400, 300);
+    await moveMouse(400);
     await frames(page, 3);
     await expect.poll(async () => (await view()).equals(start)).toBe(false);
 
     // No frame, and so no tick, runs between this movement and the next game.
-    await page.mouse.move(800, 300);
+    await moveMouse(800);
     await page.keyboard.press("p");
     await expect(paused(page)).toBeVisible();
     await page.keyboard.press("q");

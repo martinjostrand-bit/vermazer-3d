@@ -129,8 +129,11 @@ function shot(page: Page): Promise<Buffer> {
     .screenshot({ style: ONLY_CANVAS, animations: "disabled" });
 }
 
-// The view once it has stopped changing: two screenshots in a row, 200 ms apart, the same.
+// The game's view once it has stopped changing: two screenshots in a row, 200 ms apart, the same.
+// They are taken once the game's first frame is drawn, which fills the HUD: until then the canvas
+// holds the splash's last frame, which stays the same too when frames come rarely.
 async function steadyView(page: Page): Promise<Buffer> {
+  await expect(page.locator("#hud")).toHaveText(/\S/, { timeout: 10_000 });
   let last = await shot(page);
   await expect
     .poll(
@@ -327,10 +330,10 @@ test.describe("3D-4 Pointer lock: playing without it", () => {
     await open(page, false);
     await expectRefused(page);
     const start = await steadyView(page);
+    // Held until it shows: a press shorter than a frame, long on a slow machine, meets no tick.
     await page.keyboard.down("ArrowRight");
-    await page.waitForTimeout(300);
-    await page.keyboard.up("ArrowRight");
     await expectViewChangedFrom(page, start);
+    await page.keyboard.up("ArrowRight");
     await expect(paused(page)).toBeHidden();
   });
 
@@ -339,9 +342,8 @@ test.describe("3D-4 Pointer lock: playing without it", () => {
     await expectRefused(page);
     const start = await steadyView(page);
     await page.keyboard.down("ArrowLeft");
-    await page.waitForTimeout(300);
-    await page.keyboard.up("ArrowLeft");
     await expectViewChangedFrom(page, start);
+    await page.keyboard.up("ArrowLeft");
   });
 
   test("with the lock refused the mouse does not turn", async ({ page }) => {
