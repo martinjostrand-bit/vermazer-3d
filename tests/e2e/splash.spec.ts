@@ -21,6 +21,9 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 // wall behind it, no nest, Mazerat, ghost or shot comes within 66 cells of it in the first minute,
 // and nothing beyond 60 cells is drawn (3D-6, fog). 6.3 rule 2, WP 12: the tests played seed 1,
 // which the interim walk (3D-12, until WP 12) kept empty.
+//
+// The tests of what shows at given times stop the page's clock, as gameflow.spec.ts does, so that
+// the page's frames run only when a test calls `frames`, however slowly the browser draws.
 
 const { version } = JSON.parse(readFileSync("package.json", "utf8")) as {
   version: string;
@@ -85,6 +88,11 @@ async function open(page: Page, path = "/?seed=19"): Promise<Opened> {
   return { errors, lockRequests: () => requests };
 }
 
+// Draws `count` frames, `ms` apart, on a page whose clock is stopped.
+async function frames(page: Page, count: number, ms: number): Promise<void> {
+  for (let i = 0; i < count; i++) await page.clock.fastForward(ms);
+}
+
 function prompt(page: Page): Locator {
   return page.getByText(PROMPT, { exact: true });
 }
@@ -124,8 +132,11 @@ function shot(page: Page): Promise<Buffer> {
     .screenshot({ style: ONLY_CANVAS, animations: "disabled" });
 }
 
-// The view once it has stopped changing: two screenshots in a row, 200 ms apart, the same.
+// The game's view once it has stopped changing: two screenshots in a row, 200 ms apart, the same.
+// They are taken once the game's first frame is drawn, which fills the HUD: until then the canvas
+// holds the splash's last frame, which stays the same too when frames come rarely.
 async function steadyView(page: Page): Promise<Buffer> {
+  await expect(page.locator("#hud")).toHaveText(/\S/, { timeout: 10_000 });
   let last = await shot(page);
   await expect
     .poll(
@@ -236,11 +247,14 @@ test.describe("3D-5 Splash screen: shown when the page opens", () => {
   test("the prompt blinks, from opacity 1 down to 0.15 and back, as in 3.1", async ({
     page,
   }) => {
+    await page.clock.install({ time: 0 });
     await open(page);
+    await page.clock.pauseAt(60_000);
+    // Somewhat more than one cycle of 1600 ms.
     const seen: number[] = [];
     for (let i = 0; i < 24; i++) {
+      await frames(page, 1, 80);
       seen.push(await drawnOpacity(prompt(page)));
-      await page.waitForTimeout(80);
     }
     expect(Math.min(...seen)).toBeLessThan(0.4);
     expect(Math.min(...seen)).toBeGreaterThanOrEqual(0.15 - 0.01);
@@ -559,41 +573,44 @@ test.describe("3D-5 Splash screen: Enter, click and Space start a game", () => {
 
 // Spec 3D-5, 2.6 and 2.2: which skill level a game is played at, seen in the game of seed 19.
 // Its Vermazer starts facing east, with the wall west of it 5 cells away. Backing into that wall
-// with S for half a second: at A1 it stops flush against it and stays there, with no figure in
-// sight, so its view is steady; at Z9, with deadly walls, it dies touching the wall within a
-// third of a second and respawns 2 s later in a block far away, so its view 4 s after the start
-// is far from A1's. At Z9 the view is taken 4 s after the start without waiting for it to be
-// steady, as Mazerats may be in sight there (6.3 rule 2, WP 12: games have nests and Mazerats).
+// with S for half a second: at A1 it stops flush against it and stays there; at Z9, with deadly
+// walls, it dies touching the wall within a third of a second and respawns 2 s later in a block far
+// away, so its view 4 s after the start is far from A1's. The page's clock is stopped at `time`, so
+// that S is held for the same ticks however slowly the browser draws, and so is the view taken.
 async function viewAfterBackingUp(
   page: Page,
   skill: string,
   key: "Enter" | " ",
+  time: number,
 ): Promise<Buffer> {
+  await page.clock.resume();
   await page.goto("/?seed=19");
   await expect(prompt(page)).toBeVisible();
+  await page.clock.pauseAt(time);
   for (const typed of skill.toLowerCase()) await page.keyboard.press(typed);
   await expectSkill(page, skill);
   await start(page, key);
-  await page.waitForTimeout(300);
+  await frames(page, 2, 250);
   await page.keyboard.down("s");
-  await page.waitForTimeout(500);
+  await frames(page, 2, 250);
   await page.keyboard.up("s");
-  await page.waitForTimeout(3200);
-  const view =
-    skill === "A1" || key === " " ? await steadyView(page) : await shot(page);
+  await frames(page, 13, 250);
+  // The last frame drawn, once it shows.
+  const view = await steadyView(page);
   await expect(prompt(page)).toBeHidden();
   return view;
 }
 
 test.describe("3D-5 Splash screen: the game's skill level", () => {
   test.beforeEach(async ({ page }) => {
+    await page.clock.install({ time: 0 });
     await page.addInitScript({ content: REFUSE_LOCK });
   });
 
   test("Enter starts a game at the skill level shown", async ({ page }) => {
     test.setTimeout(60_000);
-    const atA1 = await viewAfterBackingUp(page, "A1", "Enter");
-    const atZ9 = await viewAfterBackingUp(page, "Z9", "Enter");
+    const atA1 = await viewAfterBackingUp(page, "A1", "Enter", 300_000);
+    const atZ9 = await viewAfterBackingUp(page, "Z9", "Enter", 600_000);
     expect(atZ9.equals(atA1)).toBe(false);
   });
 
@@ -601,8 +618,8 @@ test.describe("3D-5 Splash screen: the game's skill level", () => {
     page,
   }) => {
     test.setTimeout(60_000);
-    const atA1 = await viewAfterBackingUp(page, "A1", "Enter");
-    const campaign = await viewAfterBackingUp(page, "Z9", " ");
+    const atA1 = await viewAfterBackingUp(page, "A1", "Enter", 300_000);
+    const campaign = await viewAfterBackingUp(page, "Z9", " ", 600_000);
     expect(campaign.equals(atA1)).toBe(true);
   });
 });
