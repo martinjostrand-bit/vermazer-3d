@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.0 – unreleased – M4, Game flow, sound and campaign
+
+- Sounds for shots, killed Mazerats and ghosts, nest explosions, nest hits, deaths and, new, Mazerats' steps, made at run time. Those of Mazerats, ghosts and nests come from where they are, as heard by the Vermazer at its heading.
+- M mutes and unmutes, and mute is kept in the browser. `?preview=sounds` plays each sound.
+- A game that is won or lost shows its score and the best score for its skill level, kept in the browser, with Enter or R to play again and Esc for the splash.
+- A campaign of 78 levels, A1 to Z9, with a screen of statistics after each level, a celebration screen at the end and a best score of its own.
+- The HUD, the death flash and the maze guide of this milestone came with 0.5.0.
+
 ## 0.5.0 – 2026-12-25 – M3b, Look and feel
 
 - The floor has a faint grid along the cell edges in the wall-edge blue, stronger every 4 cells, and the sky a still field of 400 stars, so speed and turning read in first person.

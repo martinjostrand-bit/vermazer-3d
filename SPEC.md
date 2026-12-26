@@ -175,6 +175,7 @@ The sounds of 3.2 hold, with their layers, pitch draws, limits, mute and audio c
 - **Distances** in this section are Euclidean, from the centre of the source's footprint to the Vermazer's centre, by the shortest wrapped offset; "within d" means ≤ d. The panner is placed at that offset from the listener.
 - **Heard area:** a mazeratShot or mazeratHit is played when its source is within 60 cells, in place of "overlaps the view" (3.2).
 - **mazeratStep,** a new sound: tone, triangle, 180 → 120 Hz, 40 ms, volume 0.10. After a frame's ticks, if any Mazerat within 30 cells moved to a new position, it plays once, at the nearest such Mazerat; at most one plays per 150 ms.
+- **Starting the audio:** the audio context of 3.2 is created on the first key press or mouse button press that the browser lets start sound, so a game started by a click is heard too.
 - `?preview=sounds` has a fifth line, "5 mazeratStep", played by key 5.
 
 ## 3D-9 Radar
@@ -330,3 +331,8 @@ Dec 25, 2026, after Martin's play check of WP 15b to 16, as WP 15f in M3b, so 0.
 
 - The death and respawn view takes twice as long: glide out 1,200 ms, dissolve 1,200 ms, build-up 800 ms, glide back 600 ms. The walls' 200 ms fade stays, as X-ray shares it.
 - Mazerats and ghosts go back to the square, angry head of 3, as a model in the way of the Vermazer's: the 2D head at 2 cells wide and 1.8 tall, extruded 2 cells, with the face on the front only and the arrow prism kept. It turns to the Mazerat's direction. Mazerats and ghosts blink as in 3, and Mazerats open their mouths when they shoot, so which Mazerats' shots appeared on a tick comes back into `core/` as view-only data. The Vermazer is in play for about 1,400 ms after a respawn while the camera is still outside; Martin accepts that. The arrow stays the WP 12 prism, lowered to 0.1–0.5 cells above the floor so it does not hide the face. The 0.5.0 release also holds WP 16, so its CHANGELOG section lists the HUD, death flash and maze guide too.
+
+Dec 26, 2026, before WP 18:
+
+- A mouse press starts the audio context as well as a key press, because a click can start a game (3D-5).
+- A mazeratShot is placed at the footprint of the shot where it appears, not at the Mazerat's. mazeratStep is made like the four sounds of 3.2, through the master gain of 0.6 and with the random pitch factor.
