@@ -350,13 +350,12 @@ test.describe("3D-4 Pointer lock: playing without it", () => {
     await open(page, false);
     await expectRefused(page);
     const start = await steadyView(page);
-    const box = await page.locator("canvas").first().boundingBox();
-    if (box === null) throw new Error("the canvas has no box");
-    const y = box.y + box.height / 2;
-    await page.mouse.move(box.x + box.width * 0.2, y);
-    for (const x of [0.3, 0.5, 0.8, 0.6, 0.9]) {
-      await page.mouse.move(box.x + box.width * x, y, { steps: 5 });
-    }
+    // The event is made in the page, as Firefox reports some movements of `page.mouse.move` with a
+    // `movementX` of 0, which would turn nothing with the lock either.
+    await page
+      .locator("canvas")
+      .first()
+      .dispatchEvent("mousemove", { movementX: 300 });
     await expectViewStill(page, start);
   });
 
