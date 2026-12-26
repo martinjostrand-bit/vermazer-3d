@@ -507,6 +507,47 @@ test.describe("3D-5 Paused overlay: Q quits to the splash", () => {
   });
 });
 
+// Seed 19 at A1 has no figure in sight of its start (tests/e2e/controls.spec.ts), so the drawn view
+// changes only with the Vermazer.
+test.describe("3D-3 Start and respawn, 3D-4 Mouse turning, 3D-5 Flow: a game after one quit with Q", () => {
+  // 6.3 rule 6: mouse movement after the last tick before P, then Q and Enter, turned the next game.
+  test("starts at its start heading, without the mouse turn left from the game quit", async ({
+    page,
+  }) => {
+    const errors = await open(page, "/?seed=19");
+    // The game's drawing, without the page's text.
+    const view = (): Promise<Buffer> =>
+      page.locator("#game").screenshot({
+        style:
+          "* { visibility: hidden !important; } #game { visibility: visible !important; }",
+      });
+    await page.mouse.move(100, 300);
+    await page.keyboard.press("Enter");
+    await frames(page, 3);
+    await expect(prompt(page)).toBeHidden();
+    expect(await locked(page)).toBe(true);
+    const start = await view();
+
+    // With the lock, the mouse turns the game played.
+    await page.mouse.move(400, 300);
+    await frames(page, 3);
+    await expect.poll(async () => (await view()).equals(start)).toBe(false);
+
+    // No frame, and so no tick, runs between this movement and the next game.
+    await page.mouse.move(800, 300);
+    await page.keyboard.press("p");
+    await expect(paused(page)).toBeVisible();
+    await page.keyboard.press("q");
+    await expect(prompt(page)).toBeVisible();
+    await page.keyboard.press("Enter");
+    await frames(page, 3);
+    await expect(prompt(page)).toBeHidden();
+    await expect(paused(page)).toBeHidden();
+    await expect.poll(async () => (await view()).equals(start)).toBe(true);
+    expect(errors).toEqual([]);
+  });
+});
+
 test.describe("3D-5 Level screen (3.4, 2.11)", () => {
   test("with ?won=1, Space on the splash leads through the level screens to the next levels, and Esc to the splash with the best campaign score", async ({
     page,
