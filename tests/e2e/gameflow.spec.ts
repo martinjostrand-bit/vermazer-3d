@@ -199,7 +199,7 @@ async function expectSplash(
         /Space: campaign A1 to Z9, best \d+/i,
         "",
       );
-      return /\b([A-Z][1-9])\b[^]*?best\D*(\d+)/i.exec(text)?.slice(1);
+      return /\b([A-Z][1-9])\b[^]*?[Bb]est\D*(\d+)/.exec(text)?.slice(1);
     })
     .toEqual([skill, String(best)]);
   for (const other of [panel(page), level(page), celebration(page), hud(page)])
