@@ -2,15 +2,18 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 // Spec 5.5 (Versioning), 3D-11 (Versions: the last work package of each milestone sets its
-// version, M1 0.2.0, M2 0.3.0, M3 0.4.0, M3b 0.5.0), 3D-12 (M1 – Walkable maze (0.2.0), M2 –
-// Creatures and shooting (0.3.0), M3 – Radar and X-ray (0.4.0), M3b – Look and feel (0.5.0)) and
-// 3D-12.1 WP 10, WP 13, WP 15, WP 15e and WP 15f: version 0.5.0 in `package.json` and its
-// `CHANGELOG.md` section, before the 0.4.0 section of M3, and the README's status line.
+// version, M1 0.2.0, M2 0.3.0, M3 0.4.0, M3b 0.5.0, M4 1.0.0), 3D-12 (M1 – Walkable maze (0.2.0),
+// M2 – Creatures and shooting (0.3.0), M3 – Radar and X-ray (0.4.0), M3b – Look and feel (0.5.0),
+// M4 – Game flow, sound and campaign (1.0.0)) and 3D-12.1 WP 10, WP 13, WP 15, WP 15e, WP 15f and
+// WP 18: version 1.0.0 in `package.json` and its `CHANGELOG.md` section, before the 0.5.0 section
+// of M3b, and the README's status line.
 // 6.3 rule 2, WP 15e: these tests checked version 0.4.0 as the newest (WP 15).
 // 6.3 rule 2, WP 15f: the 0.5.0 section test checked sphere heads (WP 15b); from WP 15f the
 // section names square, angry heads that blink and open their mouths, the slower death view, and
 // WP 16's HUD, death flash and maze guide (3D-11, Versions: WP 15f adds to its section; 3D-14,
 // Dec 25, 2026).
+// 6.3 rule 2, WP 18: these tests checked version 0.5.0 as the newest, also in the README's status
+// (WP 15f). They keep checking the 0.5.0 section's contents, after the 1.0.0 section.
 //
 // A section of `CHANGELOG.md` begins with a line "## X.Y.Z" followed by anything (such as
 // "– unreleased – Skeleton"), and runs to the next "## " line. The newest version comes first.
@@ -53,21 +56,45 @@ function indexOf(version: string): number {
   return sections().findIndex((s) => headingOf(version).test(s.heading));
 }
 
-describe("3D-11 Versions: M3b sets version 0.5.0", () => {
-  it("is 0.5.0 in package.json", () => {
-    expect(pkg.version).toBe("0.5.0");
+describe("3D-11 Versions: M4 sets version 1.0.0", () => {
+  it("is 1.0.0 in package.json", () => {
+    expect(pkg.version).toBe("1.0.0");
+  });
+});
+
+describe("5.5 Versioning: the CHANGELOG.md section for 1.0.0", () => {
+  it("is the first section", () => {
+    const [first] = sections();
+    expect(first?.heading).toMatch(headingOf("1.0.0"));
+  });
+
+  it("is there once", () => {
+    const found = sections().filter((s) => headingOf("1.0.0").test(s.heading));
+    expect(found).toHaveLength(1);
+  });
+
+  it("names the milestone, M4 – Game flow, sound and campaign (3D-12)", () => {
+    const { heading, body } = section("1.0.0");
+    expect(`${heading}\n${body}`).toMatch(/M4|Game flow/i);
+  });
+
+  // Spec 3D-12, M4: its HUD, death flash and maze guide shipped in 0.5.0 (3D-14, Dec 25, 2026).
+  it("lists what changed: the sounds and mute (WP 18), and the end screens, high scores and campaign (WP 17)", () => {
+    const { body } = section("1.0.0");
+    expect(body).toMatch(/^- \S/m);
+    expect(body).toMatch(/sound/i);
+    expect(body).toMatch(/mute/i);
+    expect(body).toMatch(/campaign/i);
+    expect(body).toMatch(/score/i);
   });
 });
 
 describe("5.5 Versioning: the CHANGELOG.md section for 0.5.0", () => {
-  it("is the first section", () => {
-    const [first] = sections();
-    expect(first?.heading).toMatch(headingOf("0.5.0"));
-  });
-
-  it("is there once", () => {
+  it("is there once, right after 1.0.0", () => {
     const found = sections().filter((s) => headingOf("0.5.0").test(s.heading));
     expect(found).toHaveLength(1);
+    expect(indexOf("1.0.0")).toBeGreaterThanOrEqual(0);
+    expect(indexOf("0.5.0")).toBe(indexOf("1.0.0") + 1);
   });
 
   it("names the milestone, M3b – Look and feel (3D-12)", () => {
@@ -117,8 +144,10 @@ describe("5.5 Versioning: the CHANGELOG.md section for 0.5.0", () => {
 });
 
 describe("3D-12.1 WP 15f: the README's status", () => {
-  it("is there", () => {
-    expect(status()).toMatch(/^> Status: version 0\.5\.0/);
+  it("is there, and the version it names, if any, is package.json's", () => {
+    expect(status()).not.toBe("");
+    const [named] = /\d+\.\d+\.\d+/.exec(status()) ?? [];
+    if (named !== undefined) expect(named).toBe(pkg.version);
   });
 
   it("says square, angry heads that blink and open their mouths, and not sphere heads", () => {

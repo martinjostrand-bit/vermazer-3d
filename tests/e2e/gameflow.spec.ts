@@ -26,6 +26,9 @@ import {
 // of digit 9 (2.6). As in tests/e2e/splash.spec.ts, seed 19 at Z9 loses both lives by backing
 // into its deadly walls.
 //
+// WP 18 adds M on the celebration screen (3D-4) to the campaign's test here, as reaching that screen
+// takes all 78 levels; the rest of M's tests are in tests/e2e/sound.spec.ts.
+//
 // 6.3 rule 2, WP 17: this replaces the test in tests/e2e/splash.spec.ts that a game that is over
 // returns to the splash (3D-12, until WP 17).
 
@@ -710,7 +713,22 @@ test.describe("3D-5 Celebration screen (3.4, 2.11)", () => {
       celebration(page).getByText("CAMPAIGN COMPLETE", { exact: true }),
     ).toHaveCSS("color", CELEBRATION);
     // Stored when the screen is shown, not when it is left.
-    expect(Object.values(await stored(page))).toContain(String(total));
+    const scores = await stored(page);
+    expect(Object.values(scores)).toContain(String(total));
+
+    // Spec 3D-4 and 3.4, WP 18: M toggles mute here too, which is stored (3.2), and the screen stays.
+    const others = async (): Promise<Record<string, string>> =>
+      Object.fromEntries(
+        Object.entries(await stored(page)).filter(
+          ([key, value]) => scores[key] !== value,
+        ),
+      );
+    await page.keyboard.press("m");
+    const muted = await others();
+    expect(Object.keys(muted)).toHaveLength(1);
+    await page.keyboard.press("m");
+    expect(await others()).not.toEqual(muted);
+    await expect(celebration(page)).toBeVisible();
 
     // Space does nothing before 500 ms.
     await page.keyboard.press("Space");
