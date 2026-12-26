@@ -83,11 +83,37 @@
       .screen a {
         color: #aebdcc;
       }
-      #splash .value {
+      #splash .value,
+      #panel p {
         color: #cccccc;
       }
-      #prompt {
+      .prompt,
+      .screen dl div:last-child {
         color: #35e0ff;
+      }
+      #panel,
+      #level,
+      #celebration {
+        cursor: default;
+      }
+      .screen dl {
+        width: 20rem;
+        margin: 0;
+      }
+      .screen dl div {
+        display: flex;
+        justify-content: space-between;
+        line-height: 1.75;
+      }
+      .screen dd {
+        margin: 0;
+      }
+      .screen dl div:not(:last-child) dd {
+        color: #e8eef5;
+      }
+      #celebration h1,
+      #celebration .best {
+        color: #ffd84a;
       }
       #splash .small {
         font-size: 0.875rem;
@@ -136,9 +162,13 @@
       <h1>Vermazer 3D</h1>
       <p>Mutant Sniper Maze Rats</p>
       <p id="version"></p>
-      <p class="value">Skill level <span id="skill"></span>, best 0</p>
-      <p class="value">Space: campaign A1 to Z9, best 0</p>
-      <p id="prompt">Click or press Enter to play</p>
+      <p class="value">
+        Skill level <span id="skill"></span>, best <span id="best"></span>
+      </p>
+      <p class="value">
+        Space: campaign A1 to Z9, best <span id="campaign-best"></span>
+      </p>
+      <p class="prompt">Click or press Enter to play</p>
       <p class="small dim">
         WASD move · Mouse or ←→ turn · Click or Space fire · Right button or X:
         X-ray · Shift fast · P pause · M mute
@@ -157,13 +187,16 @@
     </div>
     <div id="paused" class="screen" hidden>
       <h1>Paused</h1>
-      <p>Click or P to resume</p>
+      <p>Click or P to resume, Q to quit</p>
       <label>
         Mouse sensitivity
         <input id="sensitivity" type="range" min="0.2" max="3" step="0.1" />
         <output id="sensitivity-value"></output>
       </label>
     </div>
+    <div id="panel" class="screen" hidden></div>
+    <div id="level" class="screen" hidden></div>
+    <div id="celebration" class="screen" hidden></div>
     <ol id="models" hidden></ol>
     <script type="module" src="/src/main.ts"></script>
   </body>
