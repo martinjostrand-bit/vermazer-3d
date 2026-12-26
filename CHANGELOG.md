@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.0.0 – unreleased – M4, Game flow, sound and campaign
+## 1.0.0 – 2026-12-26 – M4, Game flow, sound and campaign
 
 - Sounds for shots, killed Mazerats and ghosts, nest explosions, nest hits, deaths and, new, Mazerats' steps, made at run time. Those of Mazerats, ghosts and nests come from where they are, as heard by the Vermazer at its heading.
 - M mutes and unmutes, and mute is kept in the browser. `?preview=sounds` plays each sound.
