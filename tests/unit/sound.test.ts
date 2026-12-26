@@ -758,7 +758,7 @@ afterEach(() => {
 });
 
 // Spec 3.2, How the four sounds are made, and 3D-8, mazeratStep: each sound's layers, frequencies in
-// Hz and times in ms. mazeratStep is given in the same terms, so it is made in the same way.
+// Hz and times in ms. mazeratStep is made as the four sounds of 3.2 are (3D-14, Dec 26, 2026).
 interface Layer {
   /** An oscillator's wave, or "noise". */
   readonly wave: "square" | "sine" | "sawtooth" | "triangle" | "noise";

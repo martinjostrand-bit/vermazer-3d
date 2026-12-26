@@ -13,9 +13,8 @@ import {
 //
 // - `?preview=sounds` shows five lines, "1 vermazerShot" to "5 mazeratStep", as the page's text, and
 //   the keys 1 to 5 play them, whatever the stored mute (4.3).
-// - The page makes its audio context on a key press, at the first that lets sound start (3.2). A
-//   game started by a click alone is left open: no test asks for sound, or for silence, before a key
-//   press.
+// - The page makes its audio context on the first key press or mouse button press that lets sound
+//   start (3D-8, Starting the audio), so a game started and played with the mouse alone is heard.
 // - M's stored key is not named: it begins with `vermazer-3d.` (3D-11), and the tests find it, and
 //   the value the game writes for muted, by pressing M.
 //
@@ -49,6 +48,32 @@ const REFUSE_LOCK = `
   })();
 `;
 
+// Grants every pointer lock, as gameflow.spec.ts does. With the lock, the left button fires (3D-4);
+// without it, a click only requests the lock again.
+const GRANT_LOCK = `
+  (() => {
+    let element = null;
+    const changed = () =>
+      queueMicrotask(() =>
+        document.dispatchEvent(new Event("pointerlockchange", { bubbles: true })),
+      );
+    Object.defineProperty(document, "pointerLockElement", {
+      configurable: true,
+      get: () => element,
+    });
+    Element.prototype.requestPointerLock = function () {
+      element = this;
+      changed();
+      return Promise.resolve();
+    };
+    document.exitPointerLock = () => {
+      if (element === null) return;
+      element = null;
+      changed();
+    };
+  })();
+`;
+
 type Sounding = { __audio: FakeAudioLog };
 
 function collectErrors(page: Page): string[] {
@@ -66,10 +91,11 @@ async function open(
   page: Page,
   path: string,
   mode: AudioMode = "works",
+  lock = REFUSE_LOCK,
 ): Promise<string[]> {
   const errors = collectErrors(page);
   await page.clock.install({ time: 0 });
-  await page.addInitScript({ content: REFUSE_LOCK });
+  await page.addInitScript({ content: lock });
   await page.addInitScript(installFakeAudio, mode);
   await page.goto(path);
   await expect(prompt(page)).toBeVisible();
@@ -113,12 +139,18 @@ function contexts(page: Page): Promise<number> {
 }
 
 // Whether the Vermazer's shots can be heard: fires for a third of a second, longer than from one
-// shot to the next (2.5), and looks for a square and a sine wave among the sources heard.
-async function shotsHeard(page: Page): Promise<boolean> {
+// shot to the next (2.5), and looks for a square and a sine wave among the sources heard. It fires
+// with Space, or with the left mouse button, which needs the lock.
+async function shotsHeard(
+  page: Page,
+  by: "Space" | "mouse" = "Space",
+): Promise<boolean> {
   const before = (await starts(page)).length;
-  await page.keyboard.down("Space");
+  if (by === "mouse") await page.mouse.down();
+  else await page.keyboard.down("Space");
   await frames(page, 16);
-  await page.keyboard.up("Space");
+  if (by === "mouse") await page.mouse.up();
+  else await page.keyboard.up("Space");
   const waves = (await starts(page))
     .slice(before)
     .filter((s) => s.heard)
@@ -129,6 +161,14 @@ async function shotsHeard(page: Page): Promise<boolean> {
 // Starts the game shown on the splash with Enter, and draws its first frames.
 async function start(page: Page): Promise<void> {
   await page.keyboard.press("Enter");
+  await frames(page, 3);
+  await expect(prompt(page)).toBeHidden();
+  await expect(hud(page)).toBeVisible();
+}
+
+// Starts the game shown on the splash with a click, and draws its first frames.
+async function startByClick(page: Page): Promise<void> {
+  await prompt(page).click();
   await frames(page, 3);
   await expect(prompt(page)).toBeHidden();
   await expect(hud(page)).toBeVisible();
@@ -245,11 +285,14 @@ test.describe("3D-8 ?preview=sounds", () => {
   });
 });
 
-test.describe("3.2 The audio context", () => {
+test.describe("3.2 The audio context, 3D-8 Starting the audio", () => {
   test("is made on a key press, not before, and is the only one, also in later games", async ({
     page,
   }) => {
     const errors = await open(page, "/?seed=19");
+    // Moving the mouse presses nothing.
+    await page.mouse.move(200, 200);
+    await page.mouse.move(300, 250);
     await frames(page, 5);
     expect(await contexts(page)).toBe(0);
     await start(page);
@@ -264,45 +307,74 @@ test.describe("3.2 The audio context", () => {
     expect(errors).toEqual([]);
   });
 
-  test("a game started by a click is heard after a key press", async ({
+  test("is made on a mouse button press: a game started by a click and played with the mouse alone is heard, on the one context, also after key presses", async ({
     page,
   }) => {
-    await open(page, "/?seed=19");
-    await prompt(page).click();
-    await frames(page, 3);
-    await expect(hud(page)).toBeVisible();
-    await page.keyboard.press("w");
-    await frames(page, 2);
-    expect(await shotsHeard(page)).toBe(true);
+    const errors = await open(page, "/?seed=19", "works", GRANT_LOCK);
+    expect(await contexts(page)).toBe(0);
+    await startByClick(page);
     expect(await contexts(page)).toBe(1);
-  });
-
-  test("a suspended context is resumed on a key press", async ({ page }) => {
-    const errors = await open(page, "/?seed=19");
-    const setAudio = (blocked: boolean) =>
-      page.evaluate((blocked) => {
-        const log = (window as unknown as Sounding).__audio;
-        log.blocked = blocked;
-        for (const context of log.contexts) context.state = "suspended";
-      }, blocked);
-
-    // The browser does not let sound start at once.
-    await setAudio(true);
-    await start(page);
-    expect(await shotsHeard(page)).toBe(false);
-    await setAudio(false);
-    await page.keyboard.press("w");
-    await frames(page, 2);
-    expect(await shotsHeard(page)).toBe(true);
-
-    // The browser suspends it in the middle of the game.
-    await setAudio(false);
+    expect(await shotsHeard(page, "mouse")).toBe(true);
     await page.keyboard.press("w");
     await frames(page, 2);
     expect(await shotsHeard(page)).toBe(true);
     expect(await contexts(page)).toBe(1);
     expect(errors).toEqual([]);
   });
+
+  test("a game started by a click is silent with muted stored", async ({
+    page,
+  }) => {
+    await open(page, "/?seed=19", "works", GRANT_LOCK);
+    await start(page);
+    await pressM(page);
+    await reopen(page, "/?seed=19", 120_000);
+    await startByClick(page);
+    expect(await contexts(page)).toBe(1);
+    expect(await shotsHeard(page, "mouse")).toBe(false);
+  });
+
+  for (const [name, press] of [
+    ["a key press", (page: Page) => page.keyboard.press("w")],
+    [
+      "a mouse button press",
+      // The right button, which holds X-ray (3D-4) and does not fire.
+      (page: Page) => page.mouse.click(300, 250, { button: "right" }),
+    ],
+  ] as const) {
+    test(`a suspended context is resumed on ${name}`, async ({ page }) => {
+      const errors = await open(page, "/?seed=19", "works", GRANT_LOCK);
+      const setAudio = (blocked: boolean) =>
+        page.evaluate((blocked) => {
+          const log = (window as unknown as Sounding).__audio;
+          log.blocked = blocked;
+          for (const context of log.contexts) context.state = "suspended";
+        }, blocked);
+      const running = () =>
+        page.evaluate(() =>
+          (window as unknown as Sounding).__audio.contexts.map((c) => c.state),
+        );
+
+      // The browser does not let sound start at once.
+      await setAudio(true);
+      await start(page);
+      expect(await shotsHeard(page)).toBe(false);
+      await setAudio(false);
+      await press(page);
+      await frames(page, 2);
+      // Before any other press.
+      expect(await running()).toEqual(["running"]);
+      expect(await shotsHeard(page)).toBe(true);
+
+      // The browser suspends it in the middle of the game.
+      await setAudio(false);
+      await press(page);
+      await frames(page, 2);
+      expect(await running()).toEqual(["running"]);
+      expect(await shotsHeard(page)).toBe(true);
+      expect(errors).toEqual([]);
+    });
+  }
 
   for (const [name, mode] of [
     ["the browser has no Web Audio", "none"],
@@ -314,6 +386,11 @@ test.describe("3.2 The audio context", () => {
       page,
     }) => {
       const errors = await open(page, "/?seed=19", mode);
+      // Started by a click, and then by a key.
+      await startByClick(page);
+      await page.keyboard.press("p");
+      await page.keyboard.press("q");
+      await expect(prompt(page)).toBeVisible();
       for (const key of ["z", "9"]) await page.keyboard.press(key);
       await start(page);
       await expect(hud(page)).toHaveText(/Lives 2/);
