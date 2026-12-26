@@ -51,6 +51,7 @@ import {
   screenKey,
   type StatisticsText,
 } from "./screens";
+import { frameSounds, MUTED, mutedFrom, pageSounds } from "./sound";
 
 // Spec 3D-5 and 4.3: the page opens on the splash screen, over the drift through the maze of seed
 // 1. Enter or a click there starts a game at the skill level shown, and Space a campaign at A1,
@@ -62,6 +63,7 @@ const SENSITIVITY_KEY = "vermazer-3d.sensitivity";
 const SKILL_KEY = "vermazer-3d.skill";
 // Spec 3, High score: followed by the skill level, or by "campaign" for the best campaign score.
 const BEST_KEY = "vermazer-3d.best.";
+const MUTE_KEY = "vermazer-3d.mute";
 // Spec 2.11: how long a cleared campaign level stays drawn.
 const CLEARED_MS = 600;
 const DRIFT_MAZE = generateMaze(1);
@@ -127,9 +129,11 @@ let sensitivity = sensitivityFrom(readStored(SENSITIVITY_KEY));
 // Spec 3, Title: the last skill level started, or A1 if none is stored or it is not one.
 let skill = readStored(SKILL_KEY) ?? "";
 if (!isSkill(skill)) skill = "A1";
+let muted = mutedFrom(readStored(MUTE_KEY));
+const sounds = pageSounds(muted);
 
-// Spec 3D-4 and 3 (Title): if storage is not available, the sensitivity and the last skill
-// level started work for the page's life.
+// Spec 3D-4, 3 (Title) and 3.2 (Mute): if storage is not available, the sensitivity, the last
+// skill level started and mute work for the page's life.
 function readStored(key: string): string | null {
   try {
     return localStorage.getItem(key);
@@ -155,6 +159,13 @@ function setSensitivity(value: number): void {
   sensitivity = value;
   showSensitivity();
   store(SENSITIVITY_KEY, String(value));
+}
+
+// Spec 3.2, Mute.
+function toggleMute(): void {
+  muted = !muted;
+  sounds.mute(muted);
+  store(MUTE_KEY, muted ? MUTED : "unmuted");
 }
 
 function readBest(name: string): number {
@@ -304,6 +315,10 @@ function quit(): void {
 window.addEventListener("keydown", (event) => {
   controls = pressKey(controls, event.key);
   const key = event.key.toLowerCase();
+  if (!event.repeat) {
+    void sounds.press();
+    if (key === "m" && screen !== "splash") toggleMute();
+  }
   if (screen === "splash") {
     if (!event.repeat) splashKey(event.key);
   } else if (screen !== "play") {
@@ -329,6 +344,7 @@ window.addEventListener("keyup", (event) => {
 // requests it again. Each after the button is held, so that it is ignored (3D-4).
 window.addEventListener("mousedown", (event) => {
   controls = pressButton(controls, event.button);
+  void sounds.press();
   if (event.button !== 0) return;
   const target = event.target as Element;
   if (screen === "splash") {
@@ -408,6 +424,9 @@ function playFrame(time: number, current: GameState): void {
   previous = result.previous ?? previous ?? current;
   state = result.state;
   carriedMs = result.carriedMs;
+  // Spec 3D-8: the listener faces the Vermazer's heading, not the camera's, also when it is out of
+  // play.
+  sounds.play(frameSounds(current, result.states), state.vermazer.heading);
   for (const after of result.states) faces = stepFaces(faces, after);
   // Spec 3D-10: one X-ray step for each tick that ran, so none while paused.
   const held = xrayHeld(controls);
