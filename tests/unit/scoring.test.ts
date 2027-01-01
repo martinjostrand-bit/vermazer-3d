@@ -96,8 +96,8 @@ function clear(maze: Grid, box: Box): boolean {
   return cells(box).every((c) => cellAt(maze, c) === "open");
 }
 
-// Spec 3D-12 (until WP 11): turns the Vermazer in `state` to face (dx, dy) and fires, so that
-// the shot of 2.5 goes that way.
+// Spec 3D-3: turns the Vermazer in `state` to face (dx, dy) and fires, so that the shot goes
+// that way.
 function hold(state: GameState, dx: Axis, dy: Axis): InputState {
   return aim(state, [dx, dy]);
 }

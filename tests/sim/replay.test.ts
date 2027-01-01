@@ -7,7 +7,6 @@ import {
   type GameState,
   type InputState,
 } from "../../src/core/state";
-import { firedDirection } from "../aim";
 
 // Spec 4.3, 6.2 and 9.1 WP 18: the determinism check over recorded games.
 //
@@ -29,12 +28,8 @@ import { firedDirection } from "../aim";
 //   replay freezes every state and input it steps: a change to one throws.
 // - Together the games reach a Vermazer death, a nest hit, a ghost appearing, a bounce of the
 //   Vermazer's shot, and a game that is won or over by the end of its log. A bounce is seen in
-//   the shots themselves (2.5): a diagonal shot of the Vermazer's whose first straight step
-//   (horizontal heading up, vertical heading down) is blocked stays where it is with that
-//   step's direction reversed; one whose second step is blocked moves to the first step's
-//   position with the other direction reversed. A shot fired on the tick does not count: until
-//   WP 11 (3D-12) it is the shot of 2.5 in the one of the 8 directions nearest the heading,
-//   just outside the footprint at the Vermazer's grid position (3D-3, 2.10).
+//   the shots themselves (3D-3, WP 11): a shot of the Vermazer's that goes against its
+//   direction of the tick before on an axis. Shots are told apart by their numbers (WP 10).
 //
 // Determinism already holds, so the replays may pass before any code change (9.2 step 1).
 
@@ -85,51 +80,16 @@ function deepFreeze<T>(value: T): T {
 
 const label = (r: Recording): string => `${r.skill} seed ${r.seed}`;
 
-function mod(n: number, size: number): number {
-  return ((n % size) + size) % size;
-}
-
-// Spec 2.5: whether one of the Vermazer's shots bounced on the tick from `before` to `after`:
-// a shot in `after` that a diagonal shot in `before` became by a bounce on its first or its
-// second straight step. A shot fired on this tick does not count: until WP 11 (3D-12), one in
-// the direction nearest the heading, just outside the footprint at the grid position (2.10).
+// Spec 3D-3: whether one of the Vermazer's shots bounced on the tick from `before` to `after`:
+// the same shot (by its number) goes against its direction of before on an axis.
 function vermazerShotBounced(before: GameState, after: GameState): boolean {
-  const { width, height } = after.maze;
-  const [fireX, fireY] = firedDirection(after.vermazer.heading);
-  const gridX = Math.round(after.vermazer.x);
-  const gridY = Math.round(after.vermazer.y);
-  const fresh = (s: GameState["shots"][number]): boolean =>
-    s.dx === fireX &&
-    s.dy === fireY &&
-    s.x === mod(gridX + (s.dx < 0 ? -2 : s.dx > 0 ? 4 : 1), width) &&
-    s.y === mod(gridY + (s.dy < 0 ? -2 : s.dy > 0 ? 4 : 1), height);
-  return after.shots.some(
-    (a) =>
-      !fresh(a) &&
-      before.shots.some((b) => {
-        if (b.dx === 0 || b.dy === 0) return false;
-        const horizontalFirst = b.dy < 0;
-        const sameX = a.dx === b.dx;
-        const sameY = a.dy === b.dy;
-        // Blocked on the first step: where it was, that step's direction reversed.
-        if (
-          a.x === b.x &&
-          a.y === b.y &&
-          (horizontalFirst ? !sameX && sameY : sameX && !sameY)
-        ) {
-          return true;
-        }
-        // Blocked on the second: at the first step's position, the other reversed.
-        const firstX = mod(b.x + (horizontalFirst ? b.dx : 0), width);
-        const firstY = mod(b.y + (horizontalFirst ? 0 : b.dy), height);
-        return (
-          a.x === firstX &&
-          a.y === firstY &&
-          (horizontalFirst ? sameX && !sameY : !sameX && sameY)
-        );
-      }),
+  return after.shots.some((a) =>
+    before.shots.some(
+      (b) => b.number === a.number && (a.dx * b.dx < 0 || a.dy * b.dy < 0),
+    ),
   );
 }
+
 const EACH = RECORDINGS.map((r) => [label(r), r] as const);
 
 describe("6.2 Determinism: the recorded games", () => {

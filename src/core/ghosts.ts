@@ -5,7 +5,7 @@ import {
   canStep,
   DIRECTIONS,
   directionIndex,
-  facesRight,
+  faceHalf,
   toward,
   type Mazerat,
   type Turn,
@@ -51,12 +51,8 @@ export function ghostBox(ghost: Point): Box {
 // direction and turning sense, not in straight mode. It counts down in the tick it appears, so
 // its first step is on the 3rd tick after it. `id` is its own identity, not the Mazerat's (3).
 export function ghostFrom(maze: Grid, mazerat: Mazerat, id: number): Ghost {
-  const face = wrap(maze, {
-    x: mazerat.x + (facesRight(mazerat) ? GHOST_SIZE : 0),
-    y: mazerat.y,
-  });
   return {
-    ...face,
+    ...faceHalf(maze, mazerat),
     dx: mazerat.dx,
     dy: mazerat.dy,
     turn: mazerat.turn,

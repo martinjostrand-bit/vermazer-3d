@@ -1,10 +1,8 @@
 import { NO_INPUT, type GameState, type InputState } from "../src/core/state";
 
-// Spec 3D-3 and 3D-12 (interim behaviour until WP 11): the Vermazer fires along its heading θ,
-// after this tick's turn, and until WP 11 the shot is the one of 2.5 in the one of the 8
-// directions nearest θ (θ/45 rounded with `Math.round`, times 45, mod 360), from its grid
-// position. The headings are in degrees, 0 toward increasing columns (east), 90 toward
-// increasing rows (south), clockwise on the map.
+// Spec 3D-3 (Firing, WP 11): the Vermazer fires along its heading θ, after this tick's turn and
+// move, from its exact position. The headings are in degrees, 0 toward increasing columns
+// (east), 90 toward increasing rows (south), clockwise on the map.
 //
 // The tests written for 2.5 before WP 05 fire "in a direction (dx, dy)". These helpers turn
 // such a direction into the heading that fires it: a state facing that way, or one tick's input
@@ -93,13 +91,4 @@ export function keysFor(
   const k = Math.round((headingOf(move) - facing) / 45);
   const [forward, strafe] = RELATIVE[((k % 8) + 8) % 8];
   return { forward, strafe, turn, fast, fire: firing };
-}
-
-// Spec 3D-12 (until WP 11): the direction of the shot a Vermazer facing `heading` fires: the one
-// of the 8 at round(heading / 45) * 45 mod 360 degrees, with `Math.round`.
-export function firedDirection(heading: number): Dir {
-  const nearest = (Math.round(heading / 45) * 45) % 360;
-  const found = HEADINGS.find(([, , h]) => h === nearest);
-  if (found === undefined) throw new Error(`No direction for ${heading}`);
-  return [found[0], found[1]];
 }
