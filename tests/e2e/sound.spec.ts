@@ -23,7 +23,10 @@ import {
 // browser's own. The page's clock is stopped, as in gameflow.spec.ts, and frames run one by one. The
 // seeds are those of the earlier tests: 19 at Z9 loses its 2 lives by backing into walls, 241 at A1
 // has a nest 5 cells ahead whose first Mazerat kills the Vermazer standing still, about 4.4 s in.
-// The Vermazer's shot is told by its two sources, a square and a sine wave (3.2).
+// The Vermazer's shot is told by its two sources, a sawtooth and a sine wave, not placed (3D-8).
+//
+// 6.3 rule 2, WP 19: the shot is a muffled laser gun; these tests expected the square and sine waves
+// of 3.2.
 
 test.setTimeout(90_000);
 
@@ -139,8 +142,9 @@ function contexts(page: Page): Promise<number> {
 }
 
 // Whether the Vermazer's shots can be heard: fires for a third of a second, longer than from one
-// shot to the next (2.5), and looks for a square and a sine wave among the sources heard. It fires
-// with Space, or with the left mouse button, which needs the lock.
+// shot to the next (2.5), and looks for a sawtooth and a sine wave among the sources heard that are
+// not placed, as a mazeratShot's sawtooth is. It fires with Space, or with the left mouse button,
+// which needs the lock.
 async function shotsHeard(
   page: Page,
   by: "Space" | "mouse" = "Space",
@@ -153,9 +157,9 @@ async function shotsHeard(
   else await page.keyboard.up("Space");
   const waves = (await starts(page))
     .slice(before)
-    .filter((s) => s.heard)
+    .filter((s) => s.heard && !s.placed)
     .map((s) => s.wave);
-  return waves.includes("square") && waves.includes("sine");
+  return waves.includes("sawtooth") && waves.includes("sine");
 }
 
 // Starts the game shown on the splash with Enter, and draws its first frames.
@@ -244,7 +248,7 @@ test.describe("3D-8 ?preview=sounds", () => {
     await openPreview(page);
     expect(await starts(page)).toEqual([]);
     for (const [key, waves] of [
-      ["1", ["sine", "square"]],
+      ["1", ["sawtooth", "sine"]],
       ["2", ["sawtooth"]],
       ["3", ["noise", "square", "triangle"]],
       ["4", ["noise", "sine", "square"]],
@@ -281,7 +285,7 @@ test.describe("3D-8 ?preview=sounds", () => {
     await page.goto("/?preview=sounds");
     await expect(page.getByText(LINES[4], { exact: true })).toBeVisible();
     await page.clock.pauseAt(120_000);
-    expect(await wavesOf(page, "1")).toEqual(["sine", "square"]);
+    expect(await wavesOf(page, "1")).toEqual(["sawtooth", "sine"]);
   });
 });
 

@@ -51,6 +51,10 @@ import { playOn as step } from "../play-on";
 // heard: how each source's frequency and gain run over time, and what is on its way to the output.
 // Which map direction is which axis of the audio context is left open: a place is read ahead of and
 // to the right of the listener.
+//
+// 6.3 rule 2, WP 19: vermazerShot's layers are those of 3D-8, a muffled laser gun. These tests
+// expected those of 3.2, a square wave from 1,400 to 500 Hz and a sine wave from 700 to 250 Hz,
+// 90 ms each.
 
 const NEVER = Number.MAX_SAFE_INTEGER; // a nest's or Mazerat's wait that never runs out
 const SIZE = 240; // the test field is SIZE x SIZE cells, without walls
@@ -757,8 +761,9 @@ afterEach(() => {
   Reflect.deleteProperty(globalThis, "__audio");
 });
 
-// Spec 3.2, How the four sounds are made, and 3D-8, mazeratStep: each sound's layers, frequencies in
-// Hz and times in ms. mazeratStep is made as the four sounds of 3.2 are (3D-14, Dec 26, 2026).
+// Spec 3.2, How the four sounds are made, and 3D-8, vermazerShot and mazeratStep: each sound's
+// layers, frequencies in Hz and times in ms. mazeratStep is made as the four sounds of 3.2 are
+// (3D-14, Dec 26, 2026).
 interface Layer {
   /** An oscillator's wave, or "noise". */
   readonly wave: "square" | "sine" | "sawtooth" | "triangle" | "noise";
@@ -775,8 +780,11 @@ const LAYERS: readonly [SoundName, readonly Layer[]][] = [
   [
     "vermazerShot",
     [
-      { wave: "square", from: 1400, to: 500, ms: 90, volume: 0.22 },
-      { wave: "sine", from: 700, to: 250, ms: 90, volume: 0.2 },
+      {
+        ...{ wave: "sawtooth", from: 1600, to: 120, ms: 180, volume: 0.35 },
+        lowpass: 800,
+      },
+      { wave: "sine", from: 500, to: 70, ms: 180, volume: 0.25 },
     ],
   ],
   [
@@ -1049,7 +1057,7 @@ describe("3D-8 mazeratStep: at most one plays per 150 ms", () => {
     const sources = started(context, () =>
       sounds.play([STEP, { name: "vermazerShot" }, { name: "death" }], 0),
     );
-    expect(sources.map(waveOf).sort()).toEqual(["sine", "square", "square"]);
+    expect(sources.map(waveOf).sort()).toEqual(["sawtooth", "sine", "square"]);
   });
 });
 
