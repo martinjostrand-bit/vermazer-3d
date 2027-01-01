@@ -20,9 +20,9 @@ import { headingOf } from "../aim";
 
 // Spec 2.1, 2.5, 2.10, 6.2 and 9.1 WP 08: whole games with shooting, run headless from a seed
 // and scripted input. `state.shots` holds the shots in flight, each a 2 x 2 footprint whose
-// position is its top-left cell. Every tick no cell of a shot or of the Vermazer's exact
-// footprint (3D-3) is a wall, and the maze is unchanged (walls are unharmed by default). `moveShots(maze, shots,
-// targets)` moves shots on by one tick and reports, per shot that entered a target's
+// position is its top-left corner. Every tick no cell of a shot's or the Vermazer's exact
+// footprint (3D-3; a Vermazer's shot is on real positions since WP 11) is a wall, and the maze is unchanged (walls are unharmed by default). `moveShots(maze, shots,
+// targets)` moves the Mazerats' shots on by one tick and reports, per shot that entered a target's
 // footprint, the target's index in `hits`; every flight follows the rules of 2.5 and 2.10.
 
 type Axis = -1 | 0 | 1;
@@ -95,14 +95,7 @@ function shotBox(p: Point): Box {
 }
 
 function inside(maze: Grid, { x, y }: Point): boolean {
-  return (
-    Number.isInteger(x) &&
-    Number.isInteger(y) &&
-    x >= 0 &&
-    x < maze.width &&
-    y >= 0 &&
-    y < maze.height
-  );
+  return x >= 0 && x < maze.width && y >= 0 && y < maze.height;
 }
 
 // Random keys (3D-3): forward, strafe, Space, fire, and a turn of a multiple of 22.5 degrees.
@@ -138,11 +131,11 @@ function gridAt(state: GameState): Point {
   });
 }
 
-// Spec 3D-3: whether no cell the Vermazer's exact footprint, 4 x 4 cells from its real position,
-// shares area with is a wall.
-function vermazerFits(maze: Grid, { x, y }: Point): boolean {
-  for (let cy = Math.floor(y); cy < Math.ceil(y + VERMAZER); cy++) {
-    for (let cx = Math.floor(x); cx < Math.ceil(x + VERMAZER); cx++) {
+// Spec 3D-3: whether no cell that an exact footprint, size x size cells from its real position,
+// shares area with is a wall: the Vermazer's (4 x 4) or one of its shots' (2 x 2, WP 11).
+function exactFits(maze: Grid, { x, y }: Point, size: number): boolean {
+  for (let cy = Math.floor(y); cy < Math.ceil(y + size); cy++) {
+    for (let cx = Math.floor(x); cx < Math.ceil(x + size); cx++) {
       if (cellAt(maze, { x: cx, y: cy }) === "wall") return false;
     }
   }
@@ -288,19 +281,20 @@ describe("6.2 Invariants: no cell covered by a bullet or the Vermazer is ever a 
       let shotTicks = 0;
 
       const end = explore(seed, TICKS, (state, tick) => {
-        if (!vermazerFits(maze, state.vermazer)) {
+        if (!exactFits(maze, state.vermazer, VERMAZER)) {
           problems.push(`tick ${tick}: Vermazer on a wall`);
         }
         if (state.shots.length > 0) shotTicks++;
         for (const shot of state.shots) {
+          // Spec 3D-3 (WP 11): its position is real, wrapped into the maze.
           if (!inside(maze, shot)) {
             problems.push(`tick ${tick}: shot outside at ${shot.x},${shot.y}`);
-          } else if (!fits(maze, shot)) {
+          } else if (!exactFits(maze, shot, SHOT)) {
             problems.push(
               `tick ${tick}: shot on a wall at ${shot.x},${shot.y}`,
             );
           }
-          shotCells.add(`${shot.x},${shot.y}`);
+          shotCells.add(`${Math.floor(shot.x)},${Math.floor(shot.y)}`);
         }
       });
 

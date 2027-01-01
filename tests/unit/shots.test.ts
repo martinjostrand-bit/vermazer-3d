@@ -9,7 +9,6 @@ import {
 import { moveShots, type Shot } from "../../src/core/shots";
 import {
   createGame,
-  NO_INPUT,
   type GameState,
   type InputState,
 } from "../../src/core/state";
@@ -19,29 +18,23 @@ import { headingOf, keysFor } from "../aim";
 
 // Spec 2.1, 2.2, 2.5, 2.8, 2.10, 4.3, 6.2 and 9.1 WP 08: bullets.
 //
-// Spec 3D-3 and 3D-12 (WP 05): the Vermazer fires along its heading, after this tick's turn,
-// and until WP 11 the shot is the one of 2.5 in the one of the 8 directions nearest the
-// heading (heading / 45 rounded with `Math.round`, times 45, mod 360), from its grid position
-// (round(x), round(y)). "Firing (dx, dy)" here is turning to face that direction and holding
-// fire (`input` below); y grows downwards, so up is dy = -1. The shots in flight are
-// `state.shots`, each a 2 x 2 footprint whose position (`x`, `y`) is its top-left cell, and
-// whose direction is (`dx`, `dy`). A shot appears just outside the Vermazer's footprint in the
-// firing direction (2.10), travels in a straight line faster than any creature, and
-// disappears when it would enter a wall; the wall is unharmed. Spec 2.5 (v0.24, WP 16b): a
-// diagonal shot steps as two straight steps, the horizontal one first heading up-left or
-// up-right and the vertical one first heading down-left or down-right, and disappears at the
-// first blocked one. So it stops at a corner gap and at a wall end that blocks the straight
-// position it tests first, and passes one that blocks only the other.
+// Spec 3D-3 (Firing) and 3D-12.1 WP 11: the Vermazer fires along its heading, after this tick's
+// turn and move, from its exact position; its shots move 0.6 cells per tick along that heading.
+// tests/unit/free-aim.test.ts tests where they start, how they move and how walls stop and
+// bounce them; WP 11 removed the tests here of the Vermazer's 8-direction shots (where they
+// appeared, the walls and corner gaps that stopped them, and the interim firing of 3D-12).
+// "Firing (dx, dy)" here is turning to face that direction and holding fire (`input` below); y
+// grows downwards, so up is dy = -1. The shots in flight are `state.shots`, each a 2 x 2
+// footprint whose position (`x`, `y`) is its top-left corner, and whose direction is (`dx`,
+// `dy`).
 //
-// `moveShots(maze, shots, targets)` moves every shot on by one tick and returns the shots
-// still flying and `hits`: for every shot that entered a cell of a target's footprint this
-// tick, the index of that target in `targets`. A shot that hits a target disappears. WP 08
-// has no enemies yet, so the targets (nests, Mazerats, ghosts, the Vermazer, in later work
-// packages) are plain footprints here.
+// `moveShots(maze, shots, targets)` moves every shot on by one step of 2.5, as the Mazerats'
+// shots still move (3D-3: they are unchanged), and returns the shots still flying and `hits`:
+// for every shot that entered a cell of a target's footprint this tick, the index of that target
+// in `targets`. A shot that hits a target disappears. The targets (nests, Mazerats, ghosts, the
+// Vermazer) are plain footprints here.
 //
-// The tests do not assume a speed or fire rate. They hold the fire keys until a shot
-// appears and then release them, and allow the shot to move any whole number of cells along
-// its line in a tick, as long as it never passes a wall or a target.
+// The tests through `step` hold the fire keys until a shot appears and then release them.
 
 type Axis = -1 | 0 | 1;
 type Direction = [name: string, dx: Axis, dy: Axis];
@@ -53,7 +46,6 @@ interface Box {
   readonly height: number;
 }
 
-const VERMAZER = 4; // the Vermazer's footprint is VERMAZER x VERMAZER cells (2.10)
 const SHOT = 2; // a shot's footprint is SHOT x SHOT cells (2.10)
 const PATIENCE = 60;
 
@@ -110,10 +102,6 @@ function shotBox(p: Point): Box {
   return { x: p.x, y: p.y, width: SHOT, height: SHOT };
 }
 
-function vermazerBox(p: Point): Box {
-  return { x: p.x, y: p.y, width: VERMAZER, height: VERMAZER };
-}
-
 // Whether the footprint has no wall cell, with wrap-around (2.10).
 function clear(maze: Grid, box: Box): boolean {
   return cells(box).every((c) => cellAt(maze, c) === "open");
@@ -133,48 +121,17 @@ function overlaps(maze: Grid, a: Box, b: Box): boolean {
   );
 }
 
-function inside(maze: Grid, { x, y }: Point): boolean {
-  return (
-    Number.isInteger(x) &&
-    Number.isInteger(y) &&
-    x >= 0 &&
-    x < maze.width &&
-    y >= 0 &&
-    y < maze.height
-  );
-}
-
 function same(a: Point, b: Point): boolean {
   return a.x === b.x && a.y === b.y;
 }
 
-function openExcept(width: number, height: number, walls: Point[]): Grid {
-  const keys = new Set(
-    walls.map(({ x, y }) => `${mod(x, width)},${mod(y, height)}`),
-  );
-  return createGrid(width, height, ({ x, y }) =>
-    keys.has(`${x},${y}`) ? "wall" : "open",
-  );
-}
-
-// Spec 2.10: where a Vermazer's shot appears, not wrapped. Straight up or down it covers the
-// footprint's middle two columns, left or right its middle two rows; diagonally it touches
-// the matching corner from outside.
-function spawnFor(vermazer: Point, dx: number, dy: number): Point {
-  return {
-    x:
-      dx < 0
-        ? vermazer.x - SHOT
-        : dx > 0
-          ? vermazer.x + VERMAZER
-          : vermazer.x + 1,
-    y:
-      dy < 0
-        ? vermazer.y - SHOT
-        : dy > 0
-          ? vermazer.y + VERMAZER
-          : vermazer.y + 1,
-  };
+// Spec 3D-3: where a shot fired along `heading` by the Vermazer at v starts, not wrapped: its
+// centre is the Vermazer's centre plus t (cos, sin), t = 3 / max(|cos|, |sin|).
+function startOf(v: Point, heading: number): Point {
+  const c = Math.cos((heading * Math.PI) / 180);
+  const s = Math.sin((heading * Math.PI) / 180);
+  const t = 3 / Math.max(Math.abs(c), Math.abs(s));
+  return { x: v.x + 2 + t * c - 1, y: v.y + 2 + t * s - 1 };
 }
 
 interface Plan {
@@ -295,69 +252,6 @@ function trackOne(states: readonly GameState[]): Point[] {
     track.push({ x: s.shots[0].x, y: s.shots[0].y });
   }
   return track;
-}
-
-// The cells per tick the shot moves through step() in an open field, at most.
-let stepSpeed: number | undefined;
-function shotSpeed(): number {
-  if (stepSpeed !== undefined) return stepSpeed;
-  const field = createGrid(301, 301, () => "open");
-  let speed = 0;
-  for (const [, dx, dy] of DIRECTIONS) {
-    const track = trackOne(shoot(place(field, { x: 150, y: 150 }), dx, dy, 30));
-    for (let i = 1; i < track.length; i++) {
-      speed = Math.max(
-        speed,
-        Math.abs(delta(track[i - 1].x, track[i].x, field.width)),
-        Math.abs(delta(track[i - 1].y, track[i].y, field.height)),
-      );
-    }
-  }
-  stepSpeed = speed;
-  return speed;
-}
-
-// Fires one shot from a Vermazer standing at `at` and checks its whole flight against the plan:
-// it appears where 2.10 says, stays on its line, never covers a wall, goes all the way to the
-// last open position before the wall (it may skip cells within a tick, never the wall) and then
-// disappears, leaving the wall unharmed.
-function checkFlight(maze: Grid, at: Point, fireX: Axis, fireY: Axis): Plan {
-  const expected = plan(maze, spawnFor(at, fireX, fireY), fireX, fireY);
-  expect(expected.ended, "the test's flight never ends").toBe(true);
-  const states = shoot(
-    place(maze, at),
-    fireX,
-    fireY,
-    PATIENCE + 3 * expected.path.length + 10,
-  );
-
-  for (const [tick, s] of states.entries()) {
-    for (const shot of s.shots) {
-      expect(inside(maze, shot), `tick ${tick}: ${shot.x},${shot.y}`).toBe(
-        true,
-      );
-      expect(fits(maze, shot), `tick ${tick}: shot on a wall`).toBe(true);
-    }
-  }
-  const track = trackOne(states);
-  const last = states[states.length - 1];
-  expect(last.maze).toEqual(maze);
-  if (expected.path.length === 0) {
-    expect(track).toEqual([]);
-    return expected;
-  }
-
-  expect(track[0]).toEqual(expected.path[0]);
-  const steps = track.map((p) => expected.path.findIndex((q) => same(p, q)));
-  expect(steps, `track ${JSON.stringify(track)}`).not.toContain(-1);
-  for (let i = 1; i < steps.length; i++) {
-    expect(steps[i]).toBeGreaterThanOrEqual(steps[i - 1]);
-  }
-  expect(steps[steps.length - 1]).toBeGreaterThanOrEqual(
-    expected.path.length - Math.max(1, shotSpeed()),
-  );
-  expect(last.shots).toEqual([]);
-  return expected;
 }
 
 // --- Through moveShots(maze, shots, targets) ----------------------------------------------
@@ -490,353 +384,6 @@ describe("4.3 GameState: shots", () => {
   });
 });
 
-describe("2.10 Sizes: a Vermazer's shot appears just outside its footprint", () => {
-  const field = createGrid(151, 151, () => "open");
-  const vermazer = { x: 75, y: 75 };
-  // The Vermazer covers x and y 75 to 78; the shot covers 2 x 2 cells from its position.
-  const SPAWNS: [name: string, dx: Axis, dy: Axis, at: Point][] = [
-    ["up", 0, -1, { x: 76, y: 73 }],
-    ["down", 0, 1, { x: 76, y: 79 }],
-    ["left", -1, 0, { x: 73, y: 76 }],
-    ["right", 1, 0, { x: 79, y: 76 }],
-    ["up-left", -1, -1, { x: 73, y: 73 }],
-    ["up-right", 1, -1, { x: 79, y: 73 }],
-    ["down-left", -1, 1, { x: 73, y: 79 }],
-    ["down-right", 1, 1, { x: 79, y: 79 }],
-  ];
-
-  it.each(SPAWNS)("fired %s, it appears at %j", (_name, dx, dy, at) => {
-    const track = trackOne(shoot(place(field, vermazer), dx, dy, PATIENCE + 5));
-    expect(track.length).toBeGreaterThan(0);
-    expect(track[0]).toEqual(at);
-    // Just outside: next to the Vermazer's footprint, never on it.
-    expect(overlaps(field, shotBox(at), vermazerBox(vermazer))).toBe(false);
-  });
-
-  it.each(SPAWNS)("fired %s, it appears once per press", (_name, dx, dy) => {
-    const states = shoot(place(field, vermazer), dx, dy, PATIENCE + 5);
-    const first = states.findIndex((s) => s.shots.length > 0);
-    expect(first).toBeGreaterThanOrEqual(0);
-    expect(states[first].shots).toHaveLength(1);
-    expect(states[first].shots[0]).toMatchObject({ dx, dy });
-  });
-
-  // The grid wraps, so a shot fired over an edge appears on the other side (2.1).
-  const W = 13;
-  const H = 11;
-  const small = createGrid(W, H, () => "open");
-  const EDGES: [
-    name: string,
-    vermazer: Point,
-    dx: Axis,
-    dy: Axis,
-    at: Point,
-  ][] = [
-    ["up over the top edge", { x: 4, y: 0 }, 0, -1, { x: 5, y: H - 2 }],
-    ["left over the left edge", { x: 0, y: 3 }, -1, 0, { x: W - 2, y: 4 }],
-    ["right over the right edge", { x: W - 4, y: 3 }, 1, 0, { x: 0, y: 4 }],
-    ["down over the bottom edge", { x: 4, y: H - 4 }, 0, 1, { x: 5, y: 0 }],
-    ["up-left over a corner", { x: 0, y: 0 }, -1, -1, { x: W - 2, y: H - 2 }],
-    ["down-right over a corner", { x: W - 4, y: H - 4 }, 1, 1, { x: 0, y: 0 }],
-    [
-      "up-right half over an edge",
-      { x: W - 5, y: 1 },
-      1,
-      -1,
-      { x: W - 1, y: H - 1 },
-    ],
-  ];
-
-  it.each(EDGES)("fired %s, it appears wrapped", (_name, at, dx, dy, spawn) => {
-    const track = trackOne(shoot(place(small, at), dx, dy, PATIENCE + 1));
-    expect(track.length).toBeGreaterThan(0);
-    expect(track[0]).toEqual(spawn);
-  });
-
-  // A single wall cell on or around the Vermazer's footprint: the shot appears unless the wall
-  // is on a cell of the 2 x 2 position where it would appear (it would be on a wall, 6.2).
-  // The cells beside that position, such as the corner columns above the footprint for a
-  // shot fired up, do not stop it.
-  const near = { x: 13, y: 13 };
-  const ring: Point[] = [];
-  for (let y = near.y - SHOT; y < near.y + VERMAZER + SHOT; y++) {
-    for (let x = near.x - SHOT; x < near.x + VERMAZER + SHOT; x++) {
-      if (!overlaps(field, vermazerBox(near), { x, y, width: 1, height: 1 })) {
-        ring.push({ x, y });
-      }
-    }
-  }
-
-  it.each(DIRECTIONS)(
-    "fired %s, it appears unless a wall is where it would appear",
-    (_name, dx, dy) => {
-      const spawn = spawnFor(near, dx, dy);
-      expect(ring).toHaveLength(8 * 8 - VERMAZER * VERMAZER);
-      for (const wall of ring) {
-        const maze = openExcept(31, 31, [wall]);
-        const states = shoot(place(maze, near), dx, dy, PATIENCE + 1);
-        const track = trackOne(states);
-        const blocked = overlaps(maze, shotBox(spawn), {
-          ...wall,
-          width: 1,
-          height: 1,
-        });
-        const where = `wall at ${wall.x},${wall.y}`;
-        if (blocked) {
-          expect(track, where).toEqual([]);
-        } else {
-          expect(track.length, where).toBeGreaterThan(0);
-          expect(track[0], where).toEqual(spawn);
-        }
-        expect(states[states.length - 1].maze, where).toEqual(maze);
-      }
-    },
-  );
-});
-
-describe("2.5 Bullets: a bullet stops at the first wall", () => {
-  // One block of the maze (2.10): 16 x 12 cells with a wall on its left and top side, which
-  // the wrapping grid also makes its right and bottom side. The Vermazer stands at (6, 4).
-  const block = createGrid(16, 12, ({ x, y }) =>
-    x === 0 || y === 0 ? "wall" : "open",
-  );
-  const start = { x: 6, y: 4 };
-  const LAST: Record<string, Point> = {
-    up: { x: 7, y: 1 },
-    down: { x: 7, y: 10 },
-    left: { x: 1, y: 5 },
-    right: { x: 14, y: 5 },
-    "up-left": { x: 3, y: 1 },
-    "up-right": { x: 11, y: 1 },
-    "down-left": { x: 2, y: 10 },
-    "down-right": { x: 12, y: 10 },
-  };
-
-  it.each(DIRECTIONS)(
-    "fired %s inside a block, it flies to the wall and disappears",
-    (name, dx, dy) => {
-      const expected = checkFlight(block, start, dx, dy);
-      expect(expected.path[expected.path.length - 1]).toEqual(LAST[name]);
-    },
-  );
-
-  // A wall line one cell thick across the shot's way, 0 to 12 open cells beyond the place
-  // where the shot appears. However fast the shot is, it never jumps over the wall. A
-  // diagonal shot whose way is blocked stops: it does not slide along the wall (2.5).
-  const vermazer = { x: 20, y: 20 };
-  const distances = Array.from({ length: 13 }, (_, g) => g);
-
-  it.each(DIRECTIONS)(
-    "fired %s at a thin wall across its way, it stops before the wall",
-    (_name, dx, dy) => {
-      const spawn = spawnFor(vermazer, dx, dy);
-      for (const g of distances) {
-        if (dx !== 0) {
-          const column = dx > 0 ? spawn.x + SHOT + g : spawn.x - 1 - g;
-          const maze = createGrid(64, 64, ({ x }) =>
-            x === column ? "wall" : "open",
-          );
-          const expected = checkFlight(maze, vermazer, dx, dy);
-          expect(expected.path).toHaveLength(g + 1);
-        }
-        if (dy !== 0) {
-          const row = dy > 0 ? spawn.y + SHOT + g : spawn.y - 1 - g;
-          const maze = createGrid(64, 64, ({ y }) =>
-            y === row ? "wall" : "open",
-          );
-          const expected = checkFlight(maze, vermazer, dx, dy);
-          expect(expected.path).toHaveLength(g + 1);
-        }
-      }
-    },
-  );
-
-  it.each(STRAIGHT)(
-    "fired %s at a single wall cell in its way, it stops before that cell",
-    (_name, dx, dy) => {
-      // A wall cell 5 cells beyond the spawn, in line with either of the shot's two cells.
-      const spawn = spawnFor(vermazer, dx, dy);
-      for (const side of [0, 1]) {
-        const wall = {
-          x:
-            dx !== 0
-              ? dx > 0
-                ? spawn.x + SHOT + 5
-                : spawn.x - 6
-              : spawn.x + side,
-          y:
-            dy !== 0
-              ? dy > 0
-                ? spawn.y + SHOT + 5
-                : spawn.y - 6
-              : spawn.y + side,
-        };
-        const expected = checkFlight(
-          openExcept(64, 64, [wall]),
-          vermazer,
-          dx,
-          dy,
-        );
-        expect(expected.path).toHaveLength(6);
-      }
-    },
-  );
-
-  it.each(STRAIGHT)(
-    "fired %s past a single wall cell just beside its way, it flies on",
-    (_name, dx, dy) => {
-      const spawn = spawnFor(vermazer, dx, dy);
-      for (const side of [-1, SHOT]) {
-        const wall = {
-          x:
-            dx !== 0
-              ? dx > 0
-                ? spawn.x + SHOT + 5
-                : spawn.x - 6
-              : spawn.x + side,
-          y:
-            dy !== 0
-              ? dy > 0
-                ? spawn.y + SHOT + 5
-                : spawn.y - 6
-              : spawn.y + side,
-        };
-        // A wall line further on ends the flight.
-        const maze = createGrid(64, 64, (p) =>
-          same(p, wall) ||
-          (dx !== 0 && p.x === mod(spawn.x + 20 * dx, 64)) ||
-          (dy !== 0 && p.y === mod(spawn.y + 20 * dy, 64))
-            ? "wall"
-            : "open",
-        );
-        const expected = checkFlight(maze, vermazer, dx, dy);
-        expect(expected.path.length).toBeGreaterThan(6);
-      }
-    },
-  );
-
-  // A corridor as high as the Vermazer, 296 cells long: there is no limit to how far a shot
-  // flies before it reaches a wall.
-  const corridor = createGrid(300, 6, ({ x, y }) =>
-    y >= 1 && y <= VERMAZER && x >= 1 && x <= 298 ? "open" : "wall",
-  );
-
-  it("flies the whole length of a long corridor to the wall at its end", () => {
-    const right = checkFlight(corridor, { x: 1, y: 1 }, 1, 0);
-    expect(right.path[right.path.length - 1]).toEqual({ x: 297, y: 2 });
-    const left = checkFlight(corridor, { x: 295, y: 1 }, -1, 0);
-    expect(left.path[left.path.length - 1]).toEqual({ x: 1, y: 2 });
-  });
-
-  it.each(DIRECTIONS.filter(([, , dy]) => dy !== 0))(
-    "fired %s into a wall right next to the Vermazer, no shot appears",
-    (_name, dx, dy) => {
-      // The corridor is exactly as high as the Vermazer, so up and down are walls at once.
-      const expected = checkFlight(corridor, { x: 100, y: 1 }, dx, dy);
-      expect(expected.path).toEqual([]);
-    },
-  );
-
-  // A wall line across the grid and a shot that crosses one or two edges on its way to it.
-  const crossing = createGrid(40, 40, ({ x, y }) =>
-    x === 20 || y === 20 ? "wall" : "open",
-  );
-  const EDGE_FLIGHTS: [
-    name: string,
-    vermazer: Point,
-    dx: Axis,
-    dy: Axis,
-    last: Point,
-  ][] = [
-    ["right over the right edge", { x: 24, y: 4 }, 1, 0, { x: 18, y: 5 }],
-    ["left over the left edge", { x: 2, y: 4 }, -1, 0, { x: 21, y: 5 }],
-    ["down over the bottom edge", { x: 4, y: 24 }, 0, 1, { x: 5, y: 18 }],
-    ["up over the top edge", { x: 4, y: 2 }, 0, -1, { x: 5, y: 21 }],
-    ["down-right over a corner", { x: 34, y: 34 }, 1, 1, { x: 18, y: 18 }],
-    ["up-left over a corner", { x: 2, y: 2 }, -1, -1, { x: 21, y: 21 }],
-  ];
-
-  it.each(EDGE_FLIGHTS)(
-    "fired %s, it wraps and stops at the wall",
-    (_name, at, dx, dy, last) => {
-      const expected = checkFlight(crossing, at, dx, dy);
-      expect(expected.path[expected.path.length - 1]).toEqual(last);
-    },
-  );
-
-  // 9 M2: a bullet fired along a corridor of a generated maze stops at the first wall.
-  it.each([1, 2, 3, 42, 7919, 123456789])(
-    "fired in each direction from the start of a generated maze (seed %d)",
-    (seed) => {
-      const game = createGame(seed);
-      const at = { x: game.vermazer.x, y: game.vermazer.y };
-      for (const [, dx, dy] of DIRECTIONS) {
-        const expected = checkFlight(game.maze, at, dx, dy);
-        expect(expected.path.length).toBeGreaterThan(0);
-      }
-    },
-  );
-});
-
-describe("2.1 Maze / 2.10 Sizes: a diagonal shot stops at a corner gap", () => {
-  // From the place where the shot appears, after g diagonal steps the next diagonal position
-  // is open, but a wall cell shuts the horizontal position and another the vertical one.
-  function gapWalls(spawn: Point, dx: number, dy: number, g: number) {
-    const p = { x: spawn.x + g * dx, y: spawn.y + g * dy };
-    return {
-      horizontal: {
-        x: dx > 0 ? p.x + SHOT : p.x - 1,
-        y: dy > 0 ? p.y : p.y + 1,
-      },
-      vertical: { x: dx > 0 ? p.x : p.x + 1, y: dy > 0 ? p.y + SHOT : p.y - 1 },
-    };
-  }
-  const vermazer = { x: 20, y: 20 };
-
-  it.each(DIAGONALS)(
-    "fired %s, it disappears at a corner gap and the walls are unharmed",
-    (_name, dx, dy) => {
-      const spawn = spawnFor(vermazer, dx, dy);
-      for (let g = 0; g <= 6; g++) {
-        const { horizontal, vertical } = gapWalls(spawn, dx, dy, g);
-        const maze = openExcept(64, 64, [horizontal, vertical]);
-        const expected = checkFlight(maze, vermazer, dx, dy);
-        // The test's own check: the diagonal position beyond is open, so only the gap stops it.
-        expect(
-          fits(maze, { x: spawn.x + (g + 1) * dx, y: spawn.y + (g + 1) * dy }),
-        ).toBe(true);
-        expect(expected.path).toHaveLength(g + 1);
-      }
-    },
-  );
-
-  it.each(DIAGONALS)(
-    "fired %s, it stops where the straight position it tests first is shut, and passes where only the other is",
-    (_name, dx, dy) => {
-      // Spec 2.5: heading up the horizontal step is tested first, heading down the vertical.
-      const spawn = spawnFor(vermazer, dx, dy);
-      for (let g = 0; g <= 6; g++) {
-        const { horizontal, vertical } = gapWalls(spawn, dx, dy, g);
-        const [first, second] =
-          dy < 0 ? [horizontal, vertical] : [vertical, horizontal];
-        for (const [wall, stops] of [
-          [first, true],
-          [second, false],
-        ] as const) {
-          // A wall line further on ends the flight.
-          const end = mod(spawn.x + 20 * dx, 64);
-          const maze = createGrid(64, 64, (p) =>
-            same(p, wall) || p.x === end ? "wall" : "open",
-          );
-          const expected = checkFlight(maze, vermazer, dx, dy);
-          if (stops) expect(expected.path).toHaveLength(g + 1);
-          else expect(expected.path.length).toBeGreaterThan(g + 1);
-        }
-      }
-    },
-  );
-});
-
 describe("2.2 Vermazer / 2.5 Bullets: movement and shooting are independent", () => {
   const field = createGrid(301, 301, () => "open");
   const centre = { x: 150, y: 150 };
@@ -868,21 +415,15 @@ describe("2.2 Vermazer / 2.5 Bullets: movement and shooting are independent", ()
         const moving = trackOne(states);
         expect(moving.length, fireName).toBeGreaterThan(1);
 
-        // It appears just outside the Vermazer's footprint at its grid position, before or
-        // after this tick's move.
+        // Spec 3D-3: it appears just outside the Vermazer's footprint at the exact position
+        // where the Vermazer ends this tick's move.
         const first = states.findIndex((s) => s.shots.length > 0);
-        const grid = (p: Point): Point => ({
-          x: Math.round(p.x),
-          y: Math.round(p.y),
-        });
-        const before = first === 0 ? centre : grid(states[first - 1].vermazer);
-        const after = grid(states[first].vermazer);
-        expect(
-          [spawnFor(before, fx, fy), spawnFor(after, fx, fy)].map((p) =>
-            wrap(field, p),
-          ),
-          fireName,
-        ).toContainEqual(moving[0]);
+        const start = wrap(
+          field,
+          startOf(states[first].vermazer, headingOf([fx, fy])),
+        );
+        expect(moving[0].x, fireName).toBeCloseTo(start.x, 9);
+        expect(moving[0].y, fireName).toBeCloseTo(start.y, 9);
 
         // From there it flies exactly as a shot fired standing still.
         const relative = (track: Point[]): Point[] =>
@@ -890,7 +431,17 @@ describe("2.2 Vermazer / 2.5 Bullets: movement and shooting are independent", ()
             x: delta(track[0].x, p.x, field.width),
             y: delta(track[0].y, p.y, field.height),
           }));
-        expect(relative(moving), fireName).toEqual(relative(standing));
+        expect(moving.length, fireName).toBe(standing.length);
+        relative(moving).forEach((p, i) => {
+          expect(p.x, `${fireName}, ${i}`).toBeCloseTo(
+            relative(standing)[i].x,
+            9,
+          );
+          expect(p.y, `${fireName}, ${i}`).toBeCloseTo(
+            relative(standing)[i].y,
+            9,
+          );
+        });
       }
     },
   );
@@ -914,20 +465,14 @@ describe("2.5 Bullets: travel in a straight line, faster than any creature", () 
       shoot(place(field, centre), dx, dy, TICKS + PATIENCE),
     );
     expect(track.length).toBeGreaterThan(TICKS);
-    let travelled = 0;
+    // Spec 3D-3: each tick it moves 0.6 cells along its heading (dx, dy), never back or aside.
+    const length = Math.hypot(dx, dy);
     for (let i = 1; i < track.length; i++) {
       const stepX = delta(track[i - 1].x, track[i].x, field.width);
       const stepY = delta(track[i - 1].y, track[i].y, field.height);
-      const cellsThisTick = Math.max(Math.abs(stepX), Math.abs(stepY));
-      // Each tick it moves along (dx, dy) by a whole number of cells, never back or aside.
-      // Spec 2.5 (v0.25, WP 16c): on some ticks it does not move at all (+ 0 makes -0 0).
-      expect({ x: stepX, y: stepY }).toEqual({
-        x: cellsThisTick * dx + 0,
-        y: cellsThisTick * dy + 0,
-      });
-      travelled += cellsThisTick;
+      expect(stepX, `tick ${i}`).toBeCloseTo((0.6 * dx) / length, 9);
+      expect(stepY, `tick ${i}`).toBeCloseTo((0.6 * dy) / length, 9);
     }
-    expect(travelled).toBeGreaterThan(TICKS);
   });
 
   it.each(DIRECTIONS)(
@@ -1343,111 +888,5 @@ describe("2.5 Bullets: a shot hits an entity when it enters a cell of its footpr
     }
     expect(hitAt).toBeGreaterThan(0);
     expect(flying).toHaveLength(1);
-  });
-});
-
-describe("3D-12 Interim behaviour: until WP 11, the shot of 2.5 nearest the heading, from the grid position", () => {
-  // The direction is the one of the 8 at round(heading / 45) * 45 mod 360 degrees, with
-  // `Math.round` (a half rounds up); 0 is right, 90 down, 180 left, 270 up (3D-3).
-  const field = createGrid(151, 151, () => "open");
-  const vermazer = { x: 75, y: 75 };
-  const FIRE: InputState = { ...NO_INPUT, fire: true };
-
-  // The one shot fired on the first tick by the Vermazer at `at`, facing `heading` before the
-  // tick and turning by `turn` on it.
-  function firedShot(at: Point, heading: number, turn = 0): Shot {
-    const state = place(field, at);
-    const after = step(
-      { ...state, vermazer: { ...state.vermazer, heading } },
-      { ...FIRE, turn },
-    );
-    expect(after.shots, `heading ${heading}, turn ${turn}`).toHaveLength(1);
-    const [{ x, y, dx, dy }] = after.shots;
-    return { x, y, dx: (dx + 0) as Axis, dy: (dy + 0) as Axis };
-  }
-
-  function expected(at: Point, dx: Axis, dy: Axis): Shot {
-    return { ...wrap(field, spawnFor(at, dx, dy)), dx, dy };
-  }
-
-  it.each([
-    [0, 1, 0],
-    [22, 1, 0],
-    [22.5, 1, 1],
-    [23, 1, 1],
-    [45, 1, 1],
-    [67, 1, 1],
-    [68, 0, 1],
-    [90, 0, 1],
-    [135, -1, 1],
-    [157.5, -1, 0],
-    [180, -1, 0],
-    [202.5, -1, -1],
-    [225, -1, -1],
-    [270, 0, -1],
-    [315, 1, -1],
-    [337, 1, -1],
-    [337.5, 1, 0],
-    [338, 1, 0],
-    [359.9, 1, 0],
-  ] as const)("facing %d degrees, it fires (%d, %d)", (heading, dx, dy) => {
-    expect(firedShot(vermazer, heading)).toEqual(expected(vermazer, dx, dy));
-  });
-
-  it.each([
-    [22, 1, 0],
-    [23, 1, 1],
-    [337, 1, -1],
-    [338, 1, 0],
-  ] as const)(
-    "turned to %d degrees on the tick it fires, it fires (%d, %d): the turn comes first",
-    (to, dx, dy) => {
-      for (const from of [0, 90, 200, 359]) {
-        expect(firedShot(vermazer, from, to - from), `from ${from}`).toEqual(
-          expected(vermazer, dx, dy),
-        );
-      }
-    },
-  );
-
-  it.each([
-    // [where the Vermazer is, its grid position]
-    [
-      { x: 75.4, y: 74.6 },
-      { x: 75, y: 75 },
-    ],
-    [
-      { x: 74.5, y: 75.49 },
-      { x: 75, y: 75 },
-    ],
-    [
-      { x: 75.5, y: 75.5 },
-      { x: 76, y: 76 },
-    ],
-    [
-      { x: 150.5, y: 150.7 },
-      { x: 0, y: 0 },
-    ],
-  ])("at %j it fires from its grid position %j", (at, grid) => {
-    for (const [name, dx, dy] of DIRECTIONS) {
-      expect(firedShot(at, headingOf([dx, dy])), name).toEqual(
-        expected(grid, dx, dy),
-      );
-    }
-  });
-
-  it("does not fire without fire held, whatever the heading and turn", () => {
-    let state = place(field, vermazer);
-    let firing = place(field, vermazer);
-    let fired = 0;
-    for (let tick = 0; tick < 120; tick++) {
-      const keys = { ...NO_INPUT, turn: 7.5, forward: 1 as const };
-      state = step(state, keys);
-      expect(state.shots).toEqual([]);
-      // The same walk with fire held does fire.
-      firing = step(firing, { ...keys, fire: true });
-      fired = Math.max(fired, firing.shots.length);
-    }
-    expect(fired).toBeGreaterThan(0);
   });
 });

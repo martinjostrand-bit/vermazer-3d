@@ -145,7 +145,7 @@ function arena(setup: Setup): GameState {
   return {
     ...g,
     maze: setup.maze ?? field,
-    // Facing down-right (heading 45, 3D-3), so it fires down-right (3D-12, until WP 11).
+    // Facing down-right (heading 45, 3D-3), so it fires down-right.
     vermazer: { ...g.vermazer, heading: 45, ...(setup.vermazer ?? FAR) },
     nests: nests.map((h) => ({
       ...g.nests[0],

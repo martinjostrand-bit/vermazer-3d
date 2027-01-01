@@ -90,13 +90,14 @@ function clear(maze: Grid, box: Box): boolean {
   return cells(box).every((c) => cellAt(maze, c) === "open");
 }
 
-// Whether two footprints share a cell, with wrap-around.
+// Whether two footprints overlap: they share an area greater than zero, with wrap-around
+// (3D-3). The footprints need not be on whole cells; the Vermazer's shots are not.
 function overlaps(maze: Grid, a: Box, b: Box): boolean {
-  const keys = new Set(
-    cells(a).map((c) => `${mod(c.x, maze.width)},${mod(c.y, maze.height)}`),
-  );
-  return cells(b).some((c) =>
-    keys.has(`${mod(c.x, maze.width)},${mod(c.y, maze.height)}`),
+  const along = (p: number, lp: number, q: number, lq: number, size: number) =>
+    mod(q - p, size) < lp || mod(p - q, size) < lq;
+  return (
+    along(a.x, a.width, b.x, b.width, maze.width) &&
+    along(a.y, a.height, b.y, b.height, maze.height)
   );
 }
 
@@ -131,8 +132,8 @@ function same(a: Point, b: Point): boolean {
   return a.x === b.x && a.y === b.y;
 }
 
-// Spec 3D-12 (until WP 11): turns the Vermazer in `state` to face (dx, dy) and fires, so that
-// the shot of 2.5 goes that way.
+// Spec 3D-3: turns the Vermazer in `state` to face (dx, dy) and fires, so that the shot goes
+// that way.
 function fire(state: GameState, dx: Axis, dy: Axis): InputState {
   return aim(state, [dx, dy]);
 }

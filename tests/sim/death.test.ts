@@ -139,8 +139,8 @@ function inputLog(seed: number, ticks: number): InputState[] {
   return log;
 }
 
-// Shots of `after` (the Vermazer's or the Mazerats') that are not a shot of `before` moved on by
-// one cell or left where it was: the ones that appeared this tick. Spec 2.5 (v0.25, WP 16c): a
+// The Mazerats' shots of `after` that are not a shot of `before` moved on by one cell or left
+// where it was: the ones that appeared this tick. Spec 2.5 (v0.25, WP 16c): a
 // shot steps on ticks 1, 3, 5, 6, 8, 10, 11, ... after it appears, so not on every tick.
 function appeared<S extends Point & { dx: number; dy: number }>(
   maze: Grid,
@@ -256,7 +256,11 @@ function watch(start: Point): Watch {
             `moved from ${before.vermazer.x},${before.vermazer.y} to ${after.vermazer.x},${after.vermazer.y} while out of play`,
           );
         }
-        const fired = appeared(maze, before.shots, after.shots);
+        // Spec 3D-3 (WP 11): the Vermazer's shots fly on real positions; a new one has a number
+        // above every shot fired before (WP 10).
+        const fired = after.shots.filter(
+          (s) => (s.number ?? 0) > before.shotsFired,
+        );
         if (fired.length > 0) {
           report(`fired ${fired.length} shots while out of play`);
         }
