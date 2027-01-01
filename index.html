@@ -27,6 +27,22 @@
         white-space: pre;
         pointer-events: none;
       }
+      #crosshair {
+        --stroke: linear-gradient(#e8eef5, #e8eef5) no-repeat;
+        position: fixed;
+        top: calc(50% + 2.5vw);
+        left: 50%;
+        width: 24px;
+        height: 24px;
+        margin: -12px 0 0 -12px;
+        background:
+          var(--stroke) 11px 0 / 2px 8px,
+          var(--stroke) 11px 16px / 2px 8px,
+          var(--stroke) 0 11px / 8px 2px,
+          var(--stroke) 16px 11px / 8px 2px;
+        opacity: 0.8;
+        pointer-events: none;
+      }
       #flash {
         position: fixed;
         background: #f03c3c;
@@ -146,6 +162,7 @@
   </head>
   <body>
     <canvas id="game"></canvas>
+    <div id="crosshair" aria-hidden="true" hidden></div>
     <div id="flash" hidden></div>
     <p id="hud" hidden></p>
     <div id="instruments">
