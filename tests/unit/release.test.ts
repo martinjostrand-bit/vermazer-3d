@@ -2,11 +2,11 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 // Spec 5.5 (Versioning), 3D-11 (Versions: the last work package of each milestone sets its
-// version, M1 0.2.0, M2 0.3.0, M3 0.4.0, M3b 0.5.0, M4 1.0.0), 3D-12 (M1 – Walkable maze (0.2.0),
-// M2 – Creatures and shooting (0.3.0), M3 – Radar and X-ray (0.4.0), M3b – Look and feel (0.5.0),
-// M4 – Game flow, sound and campaign (1.0.0)) and 3D-12.1 WP 10, WP 13, WP 15, WP 15e, WP 15f and
-// WP 18: version 1.0.0 in `package.json` and its `CHANGELOG.md` section, before the 0.5.0 section
-// of M3b, and the README's status line.
+// version, M1 0.2.0, M2 0.3.0, M3 0.4.0, M3b 0.5.0, M4 1.0.0, M5 1.1.0), 3D-12 (M1 – Walkable maze
+// (0.2.0), M2 – Creatures and shooting (0.3.0), M3 – Radar and X-ray (0.4.0), M3b – Look and feel
+// (0.5.0), M4 – Game flow, sound and campaign (1.0.0), M5 – Aiming and hints (1.1.0)) and 3D-12.1
+// WP 10, WP 13, WP 15, WP 15e, WP 15f, WP 18 and WP 20: version 1.1.0 in `package.json` and its
+// `CHANGELOG.md` section, before the 1.0.0 section of M4, and the README's status line.
 // 6.3 rule 2, WP 15e: these tests checked version 0.4.0 as the newest (WP 15).
 // 6.3 rule 2, WP 15f: the 0.5.0 section test checked sphere heads (WP 15b); from WP 15f the
 // section names square, angry heads that blink and open their mouths, the slower death view, and
@@ -14,6 +14,8 @@ import { describe, expect, it } from "vitest";
 // Dec 25, 2026).
 // 6.3 rule 2, WP 18: these tests checked version 0.5.0 as the newest, also in the README's status
 // (WP 15f). They keep checking the 0.5.0 section's contents, after the 1.0.0 section.
+// 6.3 rule 2, WP 20: these tests checked version 1.0.0 as the newest (WP 18). They keep checking
+// the 1.0.0 section's contents, after the 1.1.0 section.
 //
 // A section of `CHANGELOG.md` begins with a line "## X.Y.Z" followed by anything (such as
 // "– unreleased – Skeleton"), and runs to the next "## " line. The newest version comes first.
@@ -28,6 +30,19 @@ const readme = readFileSync("README.md", "utf8");
 function status(): string {
   return /^> Status:.*$/m.exec(readme)?.[0] ?? "";
 }
+
+// The status's sentence that names the guide's strip on the floor.
+function guideSentence(): string {
+  return (
+    status()
+      .split(/(?<=\.)\s/)
+      .find((s) => /\bstrip\b/i.test(s)) ?? ""
+  );
+}
+
+// Spec 3D-7, Maze guide: where the guide is, every letter at digits 1 to 5.
+const EVERY_LETTER = /\b(?:every|any|all|each)(?: the)? letters?\b|\bA to Z\b/i;
+const DIGITS = /\bdigits? 1(?: to |-|–)5\b/i;
 
 // The sections of the changelog, in order: each its heading line and its body.
 function sections(): { heading: string; body: string }[] {
@@ -56,21 +71,53 @@ function indexOf(version: string): number {
   return sections().findIndex((s) => headingOf(version).test(s.heading));
 }
 
-describe("3D-11 Versions: M4 sets version 1.0.0", () => {
-  it("is 1.0.0 in package.json", () => {
-    expect(pkg.version).toBe("1.0.0");
+describe("3D-11 Versions: M5 sets version 1.1.0", () => {
+  it("is 1.1.0 in package.json", () => {
+    expect(pkg.version).toBe("1.1.0");
+  });
+});
+
+describe("5.5 Versioning: the CHANGELOG.md section for 1.1.0", () => {
+  it("is the first section", () => {
+    const [first] = sections();
+    expect(first?.heading).toMatch(headingOf("1.1.0"));
+  });
+
+  it("is there once", () => {
+    const found = sections().filter((s) => headingOf("1.1.0").test(s.heading));
+    expect(found).toHaveLength(1);
+  });
+
+  it("names the milestone, M5 – Aiming and hints (3D-12)", () => {
+    const { heading, body } = section("1.1.0");
+    expect(`${heading}\n${body}`).toMatch(/M5|Aiming and hints/i);
+  });
+
+  it("lists the muffled laser and the crosshair (WP 19)", () => {
+    const { body } = section("1.1.0");
+    expect(body).toMatch(/^- \S/m);
+    expect(body).toMatch(/muffled/i);
+    expect(body).toMatch(/laser/i);
+    expect(body).toMatch(/crosshair/i);
+  });
+
+  it("lists the guide's changes: the arrow, every letter at digits 1 to 5, and the lead to the last Mazerats and ghosts (WP 20)", () => {
+    const { body } = section("1.1.0");
+    expect(body).toMatch(/guide/i);
+    expect(body).toMatch(/arrow/i);
+    expect(body).toMatch(EVERY_LETTER);
+    expect(body).toMatch(DIGITS);
+    expect(body).toMatch(/Mazerat/i);
+    expect(body).toMatch(/ghost/i);
   });
 });
 
 describe("5.5 Versioning: the CHANGELOG.md section for 1.0.0", () => {
-  it("is the first section", () => {
-    const [first] = sections();
-    expect(first?.heading).toMatch(headingOf("1.0.0"));
-  });
-
-  it("is there once", () => {
+  it("is there once, right after 1.1.0", () => {
     const found = sections().filter((s) => headingOf("1.0.0").test(s.heading));
     expect(found).toHaveLength(1);
+    expect(indexOf("1.1.0")).toBeGreaterThanOrEqual(0);
+    expect(indexOf("1.0.0")).toBe(indexOf("1.1.0") + 1);
   });
 
   it("names the milestone, M4 – Game flow, sound and campaign (3D-12)", () => {
@@ -86,6 +133,36 @@ describe("5.5 Versioning: the CHANGELOG.md section for 1.0.0", () => {
     expect(body).toMatch(/mute/i);
     expect(body).toMatch(/campaign/i);
     expect(body).toMatch(/score/i);
+  });
+});
+
+describe("3D-12.1 WP 20: the README's status", () => {
+  it("names version 1.1.0 and M5", () => {
+    expect(status()).toMatch(/\b1\.1\.0\b/);
+    expect(status()).toMatch(/\bM5\b/);
+  });
+
+  it("names the muffled laser and the crosshair", () => {
+    expect(status()).toMatch(/muffled/i);
+    expect(status()).toMatch(/laser/i);
+    expect(status()).toMatch(/crosshair/i);
+  });
+
+  it("names the guide's strip and arrow at every letter at digits 1 to 5, and no longer the letters A to E", () => {
+    // In one sentence, as the arrow keys and the letters that set the skill level are others'.
+    const guide = guideSentence();
+    expect(guide).toMatch(/\barrow\b(?! keys)/i);
+    expect(guide).toMatch(EVERY_LETTER);
+    expect(guide).toMatch(DIGITS);
+    expect(status()).not.toMatch(/\bA(?: to |-|–)E\b/);
+  });
+
+  it("says that the guide leads to the last Mazerats and ghosts", () => {
+    // From the strip on, as the same sentence may name other things' Mazerats and ghosts before.
+    const [, after = ""] = /\bstrip\b(.*)/i.exec(guideSentence()) ?? [];
+    expect(after).toMatch(/\blast\b|\bleft\b/i);
+    expect(after).toMatch(/Mazerat/i);
+    expect(after).toMatch(/ghost/i);
   });
 });
 

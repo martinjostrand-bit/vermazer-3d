@@ -33,7 +33,11 @@ import {
 // Namespace imports, so that a missing export fails these tests one by one.
 import * as guide from "../../src/core/guide";
 
-// Spec 2.10 (Rooms), 3.3 (kept by 3D-7) and 9.1 WP 25: the maze guide.
+// Spec 2.10 (Rooms), 3.3 (kept by 3D-7, with the letters, digits and targets of 3D-7), 9.1 WP 25
+// and 3D-12.1 WP 20: the maze guide.
+//
+// 6.3 rule 2, WP 20: these tests checked a guide at the letters A to E at any digit, and none with
+// no nest left, also with Mazerats or ghosts on the map.
 //
 // The rooms and the guide come from plain functions in src/core/guide.ts, which read the maze
 // or the game state and change nothing:
@@ -43,11 +47,13 @@ import * as guide from "../../src/core/guide";
 //   open cell, wrapped into the maze. The cell may be given outside the maze; it is wrapped.
 // - `openSides(maze, room)`: the open sides of the room named by its top-left open cell
 //   (2.10), in any order.
-// - `mazeGuide(state)`: the guide of 3.3, or undefined when there is none (the Vermazer out of
-//   play, no nest left, no branching room on the path before the target's room, or a letter
-//   F to Z): `{ target, path, room, exit }`, the target's index in `state.nests`, the rooms
+// - `mazeGuide(state)`: the guide of 3.3 and 3D-7, or undefined when there is none (the Vermazer
+//   out of play, no nest, Mazerat or ghost left, no branching room on the path before the target's
+//   room, or a digit 6 to 9): `{ target, path, room, exit }`, the target's index, the rooms
 //   from the Vermazer's room to the target's room (both included, each named by its top-left
-//   open cell), the guide room and the side through which the path leaves it.
+//   open cell), the guide room and the side through which the path leaves it. The index is in
+//   `state.nests` while a nest is standing, and in `[...state.mazerats, ...state.ghosts]` when
+//   none is left.
 //
 // The block grid is the generated maze's: see tests/guide-maze.ts.
 
@@ -59,13 +65,21 @@ function sorted(sides: readonly string[]): string[] {
   return [...sides].sort();
 }
 
+// Where a game's Mazerats and ghosts are.
+interface Enemies {
+  readonly mazerats?: readonly Point[];
+  readonly ghosts?: readonly Point[];
+}
+
 // A game at `skill` in `maze`, with the Vermazer at `at` facing right (3D-3), in play, nests
-// that never spawn at `nests`, and nothing else.
+// that never spawn at `nests`, Mazerats and ghosts that stay where `enemies` has them, and nothing
+// else.
 function game(
   maze: Grid,
   at: Point,
   nests: readonly Point[],
   skill = "A1",
+  { mazerats = [], ghosts = [] }: Enemies = {},
 ): GameState {
   const base = createGame(1, skill);
   return {
@@ -73,11 +87,21 @@ function game(
     maze,
     vermazer: { ...base.vermazer, x: at.x, y: at.y, heading: 0 },
     nests: nests.map((p) => ({ x: p.x, y: p.y, hits: 0, wait: NEVER })),
-    mazerats: [],
-    ghosts: [],
+    mazerats: mazerats.map((p, id) => ({
+      ...{ x: p.x, y: p.y, dx: 1, dy: 0, turn: 1, wait: NEVER, id },
+    })),
+    ghosts: ghosts.map((p, i) => ({
+      ...{ x: p.x, y: p.y, dx: 1, dy: 0, turn: 1, wait: NEVER },
+      ...{ straight: false, id: mazerats.length + i },
+    })),
     shots: [],
     mazeratShots: [],
   };
+}
+
+// The same with no nest left.
+function hunt(maze: Grid, at: Point, enemies: Enemies): GameState {
+  return game(maze, at, [], "A1", enemies);
 }
 
 // The guide, with its rooms as block columns and rows.
@@ -573,8 +597,63 @@ describe("3D-7 Maze guide: no guide", () => {
     ).toBeUndefined();
   });
 
-  it("when no nest is left", () => {
-    expect(guide.mazeGuide(game(maze, startIn(V), []))).toBeUndefined();
+  it("when no nest, Mazerat or ghost is left", () => {
+    const far = nestIn(room(7, 5));
+    expect(
+      found(hunt(maze, startIn(V), { mazerats: [far] })),
+      "guard: with a Mazerat left",
+    ).toBeDefined();
+    expect(guide.mazeGuide(hunt(maze, startIn(V), {}))).toBeUndefined();
+  });
+
+  it("when no nest is left and the Vermazer is out of play", () => {
+    const far = nestIn(room(7, 5));
+    for (const enemies of [{ mazerats: [far] }, { ghosts: [far] }]) {
+      const base = hunt(maze, startIn(V), enemies);
+      expect(found(base), "guard: in play").toBeDefined();
+      for (const respawn of [1, 60, 120]) {
+        expect(guide.mazeGuide({ ...base, respawn })).toBeUndefined();
+      }
+    }
+  });
+
+  it("when no nest is left and the nearest Mazerat or ghost is in the Vermazer's room, also with others farther away", () => {
+    const own = { x: startIn(V).x + 6, y: startIn(V).y };
+    const far = nestIn(room(7, 5));
+    const at = startIn(V);
+    expect(
+      found(hunt(maze, at, { mazerats: [far], ghosts: [far] })),
+      "guard: with only those farther away",
+    ).toBeDefined();
+    for (const enemies of [
+      { mazerats: [own] },
+      { ghosts: [own] },
+      { mazerats: [far, own] },
+      { mazerats: [far], ghosts: [far, own] },
+    ]) {
+      expect(
+        guide.mazeGuide(hunt(maze, at, enemies)),
+        JSON.stringify(enemies),
+      ).toBeUndefined();
+    }
+  });
+
+  it("when no nest is left and the path to the Mazerat or ghost has no branching room before its room", () => {
+    // From room 2, room 4 is the first branching room.
+    const at = startIn(room(2, 5));
+    const beyond = nestIn(room(5, 5));
+    for (const kind of ["mazerats", "ghosts"]) {
+      expect(
+        found(hunt(maze, at, { [kind]: [beyond] }))?.room,
+        `guard: ${kind} beyond it`,
+      ).toBe(key(room(4, 5)));
+      for (const c of [3, 4]) {
+        expect(
+          guide.mazeGuide(hunt(maze, at, { [kind]: [nestIn(room(c, 5))] })),
+          `${kind} in room ${c}`,
+        ).toBeUndefined();
+      }
+    }
   });
 
   it("when the target is in the Vermazer's room, also with other nests farther away", () => {
@@ -607,26 +686,264 @@ describe("3D-7 Maze guide: no guide", () => {
   });
 });
 
-describe("3D-7 Maze guide: at letters A to E only", () => {
-  it("one at each of A to E and none at F to Z, at any digit", () => {
-    const maze = corridor();
-    const V = room(4, 5);
-    for (let i = 0; i < 26; i++) {
-      const letter = String.fromCharCode(65 + i);
-      for (const digit of ["1", "5", "9"]) {
-        const skill = letter + digit;
-        const g = guide.mazeGuide(
-          game(maze, startIn(V), [nestIn(room(7, 5))], skill),
-        );
-        if (i < 5) {
-          expect(g, skill).toBeDefined();
-          expect(g?.exit, skill).toBe("right");
-        } else {
-          expect(g, skill).toBeUndefined();
-        }
+describe("3D-7 Maze guide: with a nest standing, the nest is the target", () => {
+  // V opens every way, and the room above it only down and up, so the nest in room (5, 3) is 2
+  // joins away.
+  const V = room(5, 5);
+  const maze = treeMaze(
+    [...SIDES.map((s) => ({ from: V, side: s })), join(5, 4, "top")],
+    [V, room(5, 4)],
+  );
+  const nest = nestIn(room(5, 3));
+  const toNest = {
+    target: 0,
+    path: keys(V, room(5, 4), room(5, 3)),
+    room: key(V),
+    exit: "top",
+    named: true,
+  };
+
+  it("also when a Mazerat or a ghost is nearer, or in the Vermazer's room", () => {
+    const own = { x: startIn(V).x + 6, y: startIn(V).y };
+    for (const enemies of [
+      { mazerats: [nestIn(room(6, 5))] },
+      { ghosts: [nestIn(room(4, 5))] },
+      { mazerats: [own], ghosts: [own] },
+    ]) {
+      expect(
+        found(game(maze, startIn(V), [nest], "A1", enemies)),
+        JSON.stringify(enemies),
+      ).toEqual(toNest);
+    }
+  });
+
+  it("and when that nest is in the Vermazer's room there is no guide, not one to a Mazerat", () => {
+    const enemies = { mazerats: [nestIn(room(6, 5))] };
+    const state = game(maze, startIn(V), [nestIn(V)], "A1", enemies);
+    expect(guide.mazeGuide(state)).toBeUndefined();
+  });
+
+  it("until the last nest is gone: then the guide leads to the Mazerat", () => {
+    const enemies = { mazerats: [nestIn(room(6, 5))] };
+    const state = game(maze, startIn(V), [nest], "A1", enemies);
+    expect(found(state)).toEqual(toNest);
+    expect(found({ ...state, nests: [] })).toEqual({
+      target: 0,
+      path: keys(V, room(6, 5)),
+      room: key(V),
+      exit: "right",
+      named: true,
+    });
+  });
+});
+
+describe("3D-7 Maze guide: with no nest left, which Mazerat or ghost is the target", () => {
+  const V = room(5, 5);
+  const open = roomWith(V, SIDES);
+
+  it("a Mazerat, or a ghost, in the next room each way gives that exit", () => {
+    for (const side of SIDES) {
+      const n = neighbour(V, side);
+      for (const kind of ["mazerats", "ghosts"]) {
+        expect(
+          found(hunt(open, startIn(V), { [kind]: [nestIn(n)] })),
+          `${kind} ${side}`,
+        ).toEqual({
+          target: 0,
+          path: keys(V, n),
+          room: key(V),
+          exit: side,
+          named: true,
+        });
       }
     }
   });
+
+  it("the one the fewest joins away, not the nearest in cells", () => {
+    // As for nests above: the room just below V is at least 3 joins away, and the room two to
+    // the right 2 joins away.
+    const maze = treeMaze(
+      [
+        join(5, 5, "left"),
+        join(5, 5, "right"),
+        join(5, 5, "top"),
+        join(6, 5, "right"),
+      ],
+      [V, room(6, 5)],
+    );
+    const joins = joinsAway(joinsOf(maze), V);
+    expect(joins.get(key(room(5, 6)))).toBeGreaterThan(2);
+    expect(joins.get(key(room(7, 5)))).toBe(2);
+    const below = nestIn(room(5, 6));
+    const right2 = nestIn(room(7, 5));
+    // Each with the index of the one two rooms to the right, in the Mazerats and then the ghosts.
+    for (const [enemies, target] of [
+      [{ mazerats: [below, right2] }, 1],
+      [{ ghosts: [below, right2] }, 1],
+      [{ mazerats: [below], ghosts: [right2] }, 1],
+      [{ mazerats: [right2], ghosts: [below] }, 0],
+    ] as const) {
+      const g = found(hunt(maze, startIn(V), enemies));
+      const what = JSON.stringify(enemies);
+      expect(g?.target, what).toBe(target);
+      expect(g?.path, what).toEqual(keys(V, room(6, 5), room(7, 5)));
+      expect(g?.exit, what).toBe("right");
+    }
+  });
+
+  it("on a tie, a Mazerat before a ghost", () => {
+    const up = nestIn(room(5, 4));
+    const left = nestIn(room(4, 5));
+    const a = found(hunt(open, startIn(V), { mazerats: [up], ghosts: [left] }));
+    expect(a?.target).toBe(0);
+    expect(a?.exit).toBe("top");
+    const b = found(hunt(open, startIn(V), { mazerats: [left], ghosts: [up] }));
+    expect(b?.target).toBe(0);
+    expect(b?.exit).toBe("left");
+    // Also when an earlier Mazerat is farther away than both.
+    const far = nestIn(room(5, 15));
+    const c = found(
+      hunt(open, startIn(V), { mazerats: [far, left], ghosts: [up] }),
+    );
+    expect(c?.target).toBe(1);
+    expect(c?.exit).toBe("left");
+  });
+
+  it("then, on a tie, the first in the game state's order", () => {
+    const up = nestIn(room(5, 4));
+    const left = nestIn(room(4, 5));
+    const far = nestIn(room(5, 15));
+    for (const kind of ["mazerats", "ghosts"]) {
+      const first = found(hunt(open, startIn(V), { [kind]: [up, left] }));
+      expect(first?.target, kind).toBe(0);
+      expect(first?.exit, kind).toBe("top");
+      const swapped = found(hunt(open, startIn(V), { [kind]: [left, up] }));
+      expect(swapped?.target, kind).toBe(0);
+      expect(swapped?.exit, kind).toBe("left");
+      const three = found(hunt(open, startIn(V), { [kind]: [far, left, up] }));
+      expect(three?.target, kind).toBe(1);
+      expect(three?.exit, kind).toBe("left");
+    }
+  });
+
+  it("follows a Mazerat or a ghost into another room, and changes target when another comes nearer", () => {
+    const up = nestIn(room(5, 4));
+    const left = nestIn(room(4, 5));
+    const far = nestIn(room(5, 15));
+    for (const kind of ["mazerats", "ghosts"]) {
+      const exitFor = (...at: Point[]) => {
+        const g = found(hunt(open, startIn(V), { [kind]: at }));
+        return g && [g.target, g.exit];
+      };
+      expect(exitFor(left), kind).toEqual([0, "left"]);
+      expect(exitFor(up), `${kind}, moved`).toEqual([0, "top"]);
+      expect(exitFor(left, far), kind).toEqual([0, "left"]);
+      expect(exitFor(far, up), `${kind}, both moved`).toEqual([1, "top"]);
+    }
+  });
+});
+
+describe("3D-7 Maze guide: the rooms of a Mazerat and a ghost whose footprints lie across a wall line", () => {
+  const maze = corridor();
+  const V4 = room(4, 5);
+
+  // The path to the one Mazerat or ghost at `at`, from the start position of room `from`.
+  function pathTo(kind: string, from: Room, at: Point): string[] | undefined {
+    return found(hunt(maze, startIn(from), { [kind]: [at] }))?.path;
+  }
+
+  it.each([
+    ["mazerats", 2],
+    ["ghosts", 1],
+  ])(
+    "%s: the room of the cell %i right, in the doorway on a room's left wall line",
+    (kind, right) => {
+      const wall6 = leftLine(room(6, 5));
+      const y = nestIn(room(6, 5)).y;
+      expect(pathTo(kind, V4, { x: wall6 - right, y })).toEqual(
+        keys(V4, room(5, 5), room(6, 5)),
+      );
+      expect(pathTo(kind, V4, { x: wall6 - right - 1, y })).toEqual(
+        keys(V4, room(5, 5)),
+      );
+      // In the doorway out of the Vermazer's room there is a guide from that column on.
+      const wall5 = leftLine(room(5, 5));
+      expect(pathTo(kind, V4, { x: wall5 - right, y })).toEqual(
+        keys(V4, room(5, 5)),
+      );
+      expect(pathTo(kind, V4, { x: wall5 - right - 1, y })).toBeUndefined();
+    },
+  );
+
+  it.each(["mazerats", "ghosts"])(
+    "%s: the room of the cell 1 down, in the doorway on a room's top wall line",
+    (kind) => {
+      const top4 = topLine(V4);
+      const { x } = nestIn(V4);
+      const from = room(2, 5);
+      // The cell 1 down is the last open row of room (4, 4), and the cell 2 down on the wall line.
+      expect(pathTo(kind, from, { x, y: top4 - 2 })).toEqual(
+        keys(from, room(3, 5), V4, room(4, 4)),
+      );
+      // One down, it is on room 4's top wall line: room 4, the first branching room.
+      expect(pathTo(kind, from, { x, y: top4 - 1 })).toBeUndefined();
+    },
+  );
+
+  it("across the maze's edges, in a room whose cells wrap round", () => {
+    const corner = room(15, 19);
+    const open = roomWith(corner, SIDES);
+    // At the last column and row, the cell right and down is past both edges, still in the corner
+    // room; the footprint in the doorway into the next room that way is not.
+    const wall = leftLine(room(0, 19));
+    const top = topLine(room(15, 0));
+    const at = startIn(corner);
+    for (const [kind, right] of [
+      ["mazerats", 2],
+      ["ghosts", 1],
+    ] as const) {
+      const edge = { x: WIDTH - 1, y: HEIGHT - 1 };
+      expect(
+        found(hunt(open, at, { [kind]: [edge] })),
+        `${kind} in the Vermazer's room`,
+      ).toBeUndefined();
+      const inRow = { x: wall - right, y: nestIn(room(0, 19)).y % HEIGHT };
+      expect(
+        found(hunt(open, at, { [kind]: [inRow] }))?.exit,
+        `${kind} in the right doorway`,
+      ).toBe("right");
+      const inColumn = { x: nestIn(room(15, 0)).x, y: top - 1 };
+      expect(
+        found(hunt(open, at, { [kind]: [inColumn] }))?.exit,
+        `${kind} in the bottom doorway`,
+      ).toBe("bottom");
+    }
+  });
+});
+
+describe("3D-7 Maze guide: at every letter at digits 1 to 5 only", () => {
+  const maze = corridor();
+  const V = room(4, 5);
+  const far = nestIn(room(7, 5));
+
+  it.each([
+    ["with a nest standing", [far], {}],
+    ["with no nest left and a Mazerat", [], { mazerats: [far] }],
+    ["with no nest left and a ghost", [], { ghosts: [far] }],
+  ] as const)(
+    "%s: one at each of A to Z at digits 1 to 5, and none at 6 to 9",
+    (_name, nests, enemies) => {
+      for (let i = 0; i < 26; i++) {
+        for (let digit = 1; digit <= 9; digit++) {
+          const skill = `${String.fromCharCode(65 + i)}${digit}`;
+          const g = guide.mazeGuide(
+            game(maze, startIn(V), nests, skill, enemies),
+          );
+          expect(g?.exit, skill).toBe(digit <= 5 ? "right" : undefined);
+        }
+      }
+    },
+  );
 });
 
 describe("3D-7 Maze guide: a pure function", () => {
@@ -645,6 +962,17 @@ describe("3D-7 Maze guide: a pure function", () => {
       b = step(b, { ...NO_INPUT, forward: 1, turn: 2 });
     }
     expect(a).toEqual(b);
+  });
+
+  it("the same with no nest left", () => {
+    const far = nestIn(room(7, 5));
+    const at = startIn(room(2, 5));
+    const state = hunt(corridor(), at, { mazerats: [far], ghosts: [far] });
+    const copy = structuredClone(state);
+    const first = guide.mazeGuide(state);
+    expect(first).toBeDefined();
+    expect(state).toEqual(copy);
+    expect(guide.mazeGuide(state)).toEqual(first);
   });
 });
 

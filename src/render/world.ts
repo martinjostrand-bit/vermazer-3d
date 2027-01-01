@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { mazeGuide, type Side } from "../core/guide";
+import { mazeGuide, STEPS, type Side } from "../core/guide";
 import { wrap, type Box, type Point } from "../core/grid";
 import { BLOCK_H, BLOCK_W } from "../core/maze";
 import { createRng, nextFloat, type Rng } from "../core/rng";
@@ -27,10 +27,22 @@ const SKY_SEED = 0x5ea5;
 // camera's far plane at 70 (scene.ts).
 const SKY_RADIUS = 65;
 
-// Spec 3D-7, Maze guide: the strip's colour, opacity and width.
+// Spec 3D-7, Maze guide: the strip's and arrow's colour and opacity, and the strip's width.
 const GUIDE_COLOUR = 0x35e0ff;
 const GUIDE_OPACITY = 0.6;
 const GUIDE_WIDTH = 0.25;
+
+// Spec 3D-7, Maze guide: the arrow's corners in order around it, each as cells behind its tip and
+// to its side: the head 2 long and 3 wide at its base, then the shaft 2 long and 1 wide.
+const ARROW: readonly (readonly [number, number])[] = [
+  [0, 0],
+  [2, 1.5],
+  [2, 0.5],
+  [4, 0.5],
+  [4, -0.5],
+  [2, -0.5],
+  [2, -1.5],
+];
 
 // The floor and its marks are drawn in this order among the see-through parts of the scene, as
 // the sky, the grid and the guide write no depth.
@@ -172,11 +184,51 @@ export function guideStrip(
   };
 }
 
+// Spec 3D-7, Maze guide: the arrow on the floor in front of the strip, or undefined when there is
+// none: its tip, 1 cell inside the guide room from the exit's wall line and wrapped into the maze,
+// and its corners in order around it, as cells from the tip.
+export function guideArrow(
+  state: GameState,
+):
+  | (Point & { outline: readonly Point[]; colour: number; opacity: number })
+  | undefined {
+  const guide = mazeGuide(state);
+  if (guide === undefined) return undefined;
+  const { room, exit } = guide;
+  const { x: dx, y: dy } = STEPS[exit];
+  // From the middle of the room's open cells to its edge, less the 1 cell.
+  const half = { x: (BLOCK_W - 1) / 2, y: (BLOCK_H - 1) / 2 };
+  const tip = {
+    x: room.x + half.x + dx * (half.x - 1),
+    y: room.y + half.y + dy * (half.y - 1),
+  };
+  return {
+    ...wrap(state.maze, tip),
+    outline: ARROW.map(([behind, aside]) => ({
+      x: -dx * behind - dy * aside,
+      y: -dy * behind + dx * aside,
+    })),
+    colour: GUIDE_COLOUR,
+    opacity: GUIDE_OPACITY,
+  };
+}
+
+// Spec 3D-7, Maze guide: the arrow's surface on the floor, its tip at the origin, lifted as the
+// strip. The shape's y is turned round so that the surface faces up.
+export function arrowGeometry(outline: readonly Point[]): THREE.BufferGeometry {
+  const shape = new THREE.Shape(
+    outline.map(({ x, y }) => new THREE.Vector2(x, -y)),
+  );
+  return new THREE.ShapeGeometry(shape)
+    .rotateX(-Math.PI / 2)
+    .translate(0, LIFT, 0);
+}
+
 // Spec 3D-7, Maze guide: a square on the floor of 1 x 1 cells from the origin, to be scaled to
-// the strip, flat-shaded as other surfaces are (3D-6, Shading) and lifted like the grid so that
-// the floor does not hide it.
+// the strip or given the arrow's surface, flat-shaded as other surfaces are (3D-6, Shading) and
+// lifted like the grid so that the floor does not hide it.
 export function guideModel(): THREE.Mesh<
-  THREE.PlaneGeometry,
+  THREE.BufferGeometry,
   THREE.MeshLambertMaterial
 > {
   const square = new THREE.PlaneGeometry(1, 1)
