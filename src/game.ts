@@ -37,7 +37,13 @@ import {
   type Fade,
 } from "./render/effects";
 import { newFaces, stepFaces } from "./render/faces";
-import { flashAngle, flashBand, flashOpacity, hudText } from "./render/hud";
+import {
+  crosshairShown,
+  flashAngle,
+  flashBand,
+  flashOpacity,
+  hudText,
+} from "./render/hud";
 import { drawRadar, radarDots, radarSize } from "./render/radar";
 import { createRenderer, type GameFrame } from "./render/scene";
 import { cameraView, driftView } from "./render/view";
@@ -86,6 +92,7 @@ const radarShown = document.getElementById("radar") as HTMLCanvasElement;
 const meterShown = document.getElementById("xray") as HTMLElement;
 const hudShown = document.getElementById("hud") as HTMLElement;
 const flashShown = document.getElementById("flash") as HTMLElement;
+const crosshair = document.getElementById("crosshair") as HTMLElement;
 const draw = createRenderer(canvas);
 
 // The screen shown (3D-5); "play" also while paused and in the 600 ms after a campaign level's
@@ -193,7 +200,10 @@ function show(next: Screen): void {
   radarShown.hidden = !drawn;
   meterShown.hidden = !drawn;
   hudShown.hidden = !drawn;
-  if (!drawn) flashShown.hidden = true;
+  if (!drawn) {
+    flashShown.hidden = true;
+    crosshair.hidden = true;
+  }
 }
 
 // Whether the screen shown is over the game, not over the drift.
@@ -497,6 +507,7 @@ function playFrame(time: number, current: GameState): void {
   showMeter(diameter);
   hudShown.textContent = hudText(state, campaignLevel);
   showFlash(time);
+  crosshair.hidden = !crosshairShown(state, paused, view.firstPerson);
   if (screen !== "play") return;
   if (state.gameOver || (state.cleared && campaignLevel === undefined)) {
     showPanel(state);

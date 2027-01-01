@@ -26,6 +26,22 @@ export function hudText(state: GameState, level?: number): string {
   ].join("   ");
 }
 
+// Spec 3D-7, Crosshair, When: whether the crosshair shows in a frame that draws `state`, with the
+// game `paused` or not and the camera in first person or not.
+export function crosshairShown(
+  state: GameState,
+  paused: boolean,
+  firstPerson: boolean,
+): boolean {
+  return (
+    !paused &&
+    !state.cleared &&
+    !state.gameOver &&
+    state.respawn === 0 &&
+    firstPerson
+  );
+}
+
 // Spec 3D-7, Direction: the angle of the death flash for the last death in `state`, in degrees
 // from the Vermazer's heading, 0 ahead and clockwise, or undefined before the first death. It goes
 // from the Vermazer's centre to the killer's the short way round the maze, or for a wall along

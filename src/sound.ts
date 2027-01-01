@@ -121,11 +121,18 @@ interface Layer {
   readonly delay?: number;
 }
 
-// Spec 3.2 and 3D-8 (mazeratStep).
+// Spec 3.2 and 3D-8 (vermazerShot and mazeratStep).
 const LAYERS: Record<Exclude<SoundName, "death" | "hit">, readonly Layer[]> = {
   vermazerShot: [
-    { wave: "square", from: 1400, to: 500, ms: 90, volume: 0.22 },
-    { wave: "sine", from: 700, to: 250, ms: 90, volume: 0.2 },
+    {
+      wave: "sawtooth",
+      from: 1600,
+      to: 120,
+      ms: 180,
+      volume: 0.35,
+      lowpass: 800,
+    },
+    { wave: "sine", from: 500, to: 70, ms: 180, volume: 0.25 },
   ],
   mazeratShot: [
     {
