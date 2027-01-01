@@ -132,9 +132,10 @@ function play(seed: number, skill: string, ticks: number): Watch {
 }
 
 describe("3D-6 Rendering and world: Ghost burst / 6.2: the burst positions in the game state never change what the rules read", () => {
+  // Spec 3D-3 (WP 11): free-aim shots changed these games; seeds 1 and 30 gave way to 10 and 31.
   it.each([
-    [1, "Z9"],
-    [30, "Z9"],
+    [10, "Z9"],
+    [31, "Z9"],
   ] as const)(
     "seed %d at %s, two minutes standing and firing all round: every tick is the same with other burst positions kept, and a ghost bursts",
     (seed, skill) => {

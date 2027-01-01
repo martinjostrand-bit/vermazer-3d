@@ -33,13 +33,13 @@ export function gridPosition(maze: Grid, vermazer: Point): Point {
 
 // Spec 3D-3: the heading turns by `turn`, then the Vermazer moves by the move vector one axis at
 // a time, x first, stopping flush against a wall its footprint would overlap on that axis, and
-// wraps around the edges. `touched` says whether the footprint would have overlapped a wall on
-// either axis.
+// wraps around the edges. `touched` is the direction of the move on the first axis on which the
+// footprint would have overlapped a wall, (±1, 0) or (0, ±1), or undefined when it touched none.
 export function moveVermazer(
   maze: Grid,
   vermazer: Vermazer,
   input: InputState,
-): { vermazer: Vermazer; touched: boolean } {
+): { vermazer: Vermazer; touched: Point | undefined } {
   const heading = turned(vermazer.heading, input.turn);
   const ahead = (heading * Math.PI) / 180;
   const right = ((heading + 90) * Math.PI) / 180;
@@ -63,9 +63,14 @@ export function moveVermazer(
     (r) =>
       !fits(maze, { x: columns.at, y: r, width: columns.length, height: 1 }),
   );
+  const touched = x.touched
+    ? { x: Math.sign(vx), y: 0 }
+    : y.touched
+      ? { x: 0, y: Math.sign(vy) }
+      : undefined;
   return {
     vermazer: { ...wrap(maze, { x: x.to, y: y.to }), heading },
-    touched: x.touched || y.touched,
+    touched,
   };
 }
 

@@ -67,6 +67,14 @@ export function facesRight(mazerat: { readonly dx: number }): boolean {
   return mazerat.dx < 0;
 }
 
+// Spec 2.4: the top-left cell of a Mazerat's face half, 2 x 2 cells.
+export function faceHalf(maze: Grid, mazerat: Mazerat): Point {
+  return wrap(maze, {
+    x: mazerat.x + (facesRight(mazerat) ? MAZERAT_W / 2 : 0),
+    y: mazerat.y,
+  });
+}
+
 // Spec 2.4: a new Mazerat at `at` draws its direction, then its turning sense. Its wait runs
 // out in the tick it appears, so it takes its first step on the next tick. `id` is its
 // identity (3).
@@ -84,7 +92,7 @@ export function createMazerat(
 
 // Spec 2.4 and 4.3: every Mazerat whose wait is over steps and may fire, in the order they
 // appeared. `nests` block them, and `vermazer` is where the Vermazer is after this tick's move.
-// Returns the Mazerats and the shots they fired.
+// Returns the Mazerats, the shots they fired and the identities of the Mazerats that fired them.
 export function stepMazerats(
   maze: Grid,
   start: Rng,
@@ -92,19 +100,23 @@ export function stepMazerats(
   mazerats: readonly Mazerat[],
   vermazer: Point,
   accuracy: number,
-): { rng: Rng; mazerats: Mazerat[]; shots: Shot[] } {
+): { rng: Rng; mazerats: Mazerat[]; shots: Shot[]; fired: number[] } {
   let rng = start;
   const shots: Shot[] = [];
+  const fired: number[] = [];
   const next = mazerats.map((mazerat) => {
     if (mazerat.wait > 0) return { ...mazerat, wait: mazerat.wait - 1 };
     let moved: Mazerat;
     let shot: Shot | undefined;
     [moved, rng] = moveMazerat(maze, rng, nests, mazerat, vermazer);
     [shot, rng] = aimAndFire(maze, rng, moved, vermazer, accuracy);
-    if (shot !== undefined) shots.push(shot);
+    if (shot !== undefined) {
+      shots.push(shot);
+      fired.push(mazerat.id);
+    }
     return moved;
   });
-  return { rng, mazerats: next, shots };
+  return { rng, mazerats: next, shots, fired };
 }
 
 // Spec 2.4: one step. It keeps its direction on the keep chance if that way is open;

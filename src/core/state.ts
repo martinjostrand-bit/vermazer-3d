@@ -18,12 +18,14 @@ import {
 } from "./vermazer";
 import { createRng, nextFloat, type Rng } from "./rng";
 import {
-  fireShot,
+  aimShot,
   MOST_BOUNCES,
   moveShots,
+  moveVermazerShots,
   shotBox,
   stepsOn,
   type Shot,
+  type WallContact,
 } from "./shots";
 import { GHOST_POINTS, NEST_POINTS, levelBonus, MAZERAT_POINTS } from "./score";
 import {
@@ -36,6 +38,7 @@ import {
   startLives,
 } from "./skill";
 import {
+  faceHalf,
   facesRight,
   MAZERAT_H,
   MAZERAT_W,
@@ -58,19 +61,6 @@ const FIRE_TICKS = 13;
 // Spec 2.2: the delay, in ticks, from the Vermazer's death until it comes back, or, after the
 // last death, until the game is over.
 const RESPAWN_TICKS = 120;
-
-// Spec 2.5 and 3D-12 (until WP 11): the 8 firing directions, from heading 0 on in steps of 45
-// degrees, clockwise. y grows downwards, so (0, 1) is heading 90.
-const DIRECTIONS = [
-  [1, 0],
-  [1, 1],
-  [0, 1],
-  [-1, 1],
-  [-1, 0],
-  [-1, -1],
-  [0, -1],
-  [1, -1],
-] as const;
 
 // Spec 3D-3: the Vermazer's input this tick.
 export interface InputState {
@@ -108,14 +98,15 @@ export interface Motion {
   readonly mazerats: readonly (Slide | undefined)[];
   /** The same for each of the ghosts, in their order. */
   readonly ghosts: readonly (Slide | undefined)[];
-  /** How many of the shots, from the first, were in flight before this tick; the rest were
-   * fired on it. */
-  readonly movedShots: number;
-  /** The last step of each of those while it slides, as for the Mazerats (2.5). */
-  readonly shots: readonly (Slide | undefined)[];
   /** The same for each of the Mazerats' shots that were in flight before this tick. */
   readonly mazeratShots: readonly (Slide | undefined)[];
 }
+
+// Spec 3D-7, Death flash: the cause of the Vermazer's last death, with the centre of the killer's
+// footprint where it killed, or for a wall the direction of the move on the axis that touched it.
+export type Death =
+  | { readonly cause: "shot" | "mazerat" | "ghost"; readonly centre: Point }
+  | { readonly cause: "wall"; readonly direction: Point };
 
 // Spec 4.3: the game state is plain data, created from a seed and changed only by step().
 export interface GameState {
@@ -159,6 +150,18 @@ export interface GameState {
   /** Spec 3: the positions of the ghosts that burst on this tick, for drawing their bursts. The
    * rules never read it. */
   readonly bursts: readonly Point[];
+  /** Spec 3D-6: where the Vermazer's shots were blocked by walls on this tick, for drawing their
+   * wall blasts. The rules never read it. */
+  readonly wallContacts: readonly WallContact[];
+  /** Spec 3D-6: the face halves of the Mazerats killed by shots on this tick, leaving no ghost,
+   * for drawing their explosions. The rules never read it. */
+  readonly mazeratsKilled: readonly Point[];
+  /** Spec 3D-6: the identities of the Mazerats whose shot appeared on this tick, for opening
+   * their mouths. The rules never read it. */
+  readonly mazeratsFired: readonly number[];
+  /** Spec 3D-7: the Vermazer's last death, for drawing the death flash; undefined before the
+   * first. The rules never read it. */
+  readonly death?: Death;
 }
 
 // Spec 2.3 and 2.6: a new game at a skill level such as "A1"; anything other than a letter
@@ -204,20 +207,21 @@ export function createGame(
     motion: {
       mazerats: [],
       ghosts: [],
-      movedShots: 0,
-      shots: [],
       mazeratShots: [],
     },
     nextId: 0,
     shotsFired: 0,
     bursts: [],
+    wallContacts: [],
+    mazeratsKilled: [],
+    mazeratsFired: [],
   };
 }
 
 // Spec 2.2 to 2.5 and 4.3, in this order: the shots in flight move on, and each one that is
 // on a nest, Mazerat or ghost (fired onto it, or it stepped onto the shot) or enters one hits the
-// first of them in that order and disappears; a Vermazer's diagonal shot with bounces left
-// bounces off walls; a Mazerat's shot or a bounced shot that reaches the Vermazer in play, and
+// first of them in that order and disappears; a Vermazer's shot with bounces left bounces off
+// walls (3D-3); a Mazerat's shot or a bounced shot that reaches the Vermazer in play, and
 // nothing before it, kills it at once. A Mazerat's shot does not damage a nest when the letter
 // makes nests resist it. With ghosts on, a Mazerat hit only on its spear half leaves a ghost on
 // its face half. The nests that are due spawn their Mazerats, the Vermazer in play turns and
@@ -226,22 +230,25 @@ export function createGame(
 // Mazerat that touches the Vermazer in play after it moves or after the Mazerats step kills it,
 // and so does a ghost that bursts. Shots, Mazerats and ghosts reach or touch the Vermazer by its
 // exact footprint (3D-3). A Vermazer due to come back does so once the ghosts have stepped. While
-// fire is held a new shot appears next to the Vermazer in play, along its heading after the turn,
-// except while fast is held. A new shot stays where it appears until the next tick. The steps of
-// the Mazerats, ghosts and shots are kept for drawing them (3D-6); each new Mazerat and ghost
-// gets its own identity. The position of a ghost that bursts is kept for drawing it. Spec 2.7:
-// the Vermazer's shots score their kills, and on the tick the last nest, Mazerat and ghost go,
-// the level is cleared and the bonus added. Spec 2.2: the game is over at the end of the 120th
-// tick after the last death, unless the level is cleared on or before it. A game that is won or
-// over is returned unchanged.
+// fire is held a new shot appears next to the Vermazer in play, along its heading after the turn
+// and move (3D-3), except while fast is held. A new shot stays where it appears until the next
+// tick. The steps of the Mazerats, ghosts and Mazerats' shots are kept for drawing them (3D-6);
+// each new Mazerat and ghost gets its own identity. The position of a ghost that bursts is kept
+// for drawing it, and so are the wall contacts of the Vermazer's shots and the face halves of the
+// Mazerats killed by shots, except those that leave a ghost (3D-6, Plasma), and the identities of
+// the Mazerats whose shot appeared (3D-6, Blinking and mouth), and so are the cause and the
+// killer's centre of a death, until the next death (3D-7). Spec 2.7: the Vermazer's shots score
+// their kills, and on the tick the last nest, Mazerat and ghost go, the level is cleared and the
+// bonus added. Spec 2.2: the game is over at the end of the 120th tick after the last death,
+// unless the level is cleared on or before it. A game that is won or over is returned unchanged.
 export function step(state: GameState, input: InputState): GameState {
   if (state.cleared || state.gameOver) return state;
   const { maze } = state;
   // The targets of the shots, in the order a shot hits them (2.5): the nests, then each
   // Mazerat's left and right halves, then the ghosts, then (for the Mazerats' shots and bounced
-  // shots) the Vermazer. A hit holds its target's index in this list. A 2 x 2 shot over both
-  // halves of a Mazerat covers as many cells of each, so it counts as the left half, the first
-  // (2.4).
+  // shots) the Vermazer. A hit holds its target's index in this list. A Mazerat's 2 x 2 shot over
+  // both halves of a Mazerat covers as many cells of each, so it counts as the left half, the
+  // first (2.4).
   const firstMazerat = state.nests.length;
   const firstGhost = firstMazerat + 2 * state.mazerats.length;
   const targets = [
@@ -251,18 +258,33 @@ export function step(state: GameState, input: InputState): GameState {
   ];
   // Spec 3D-3: the Vermazer is hit by its exact footprint.
   const vermazer = state.respawn === 0 ? [vermazerBox(state.vermazer)] : [];
-  const flying = flyShots(
-    maze,
-    state.shots,
-    state.motion.shots,
-    targets,
-    vermazer,
-  );
+  // Spec 3D-3: what a Vermazer's shot at its place hits. Over both halves of a Mazerat it hits
+  // the half it overlaps by the larger area, the face half on a tie. The halves meet at the
+  // Mazerat's x + 2, and a 2-wide shot overlaps the half its centre is on by more.
+  const hitBy = (shot: Shot): number => {
+    const at = shotBox(shot);
+    const i = targets.findIndex((t) => overlaps(maze, at, t));
+    if (i >= firstMazerat && i < firstGhost) {
+      const left = i - ((i - firstMazerat) % 2);
+      const mazerat = state.mazerats[(left - firstMazerat) / 2];
+      // The shot's centre from where the halves meet, the short way round the maze.
+      const from = shot.x + 1 - (mazerat.x + 2);
+      const off = from - maze.width * Math.round(from / maze.width);
+      if (off === 0) return left + (facesRight(mazerat) ? 1 : 0);
+      return off < 0 ? left : left + 1;
+    }
+    if (i >= 0) return i;
+    return shot.bounced === true && vermazer.some((v) => overlaps(maze, at, v))
+      ? targets.length
+      : -1;
+  };
+  const flying = moveVermazerShots(maze, state.shots, hitBy);
   const enemy = flyShots(maze, state.mazeratShots, state.motion.mazeratShots, [
     ...targets,
     ...vermazer,
   ]);
   const hits = [...flying.hits, ...enemy.hits];
+  const places = [...flying.places, ...enemy.places];
   // Spec 2.5 and 2.6: the hits that damage nests; a Mazerat's shot does no damage to a nest
   // that resists it.
   const {
@@ -278,15 +300,14 @@ export function step(state: GameState, input: InputState): GameState {
     by.includes(firstGhost + i);
   // Spec 2.4: the ghost of each Mazerat hit only on its spear half, in the Mazerats' order, after
   // the ghosts already there. Spec 3: new ghosts, then new Mazerats, get the next identities.
-  const newGhosts = ghostsOn
-    ? state.mazerats
-        .filter((s, i) => {
-          const face = firstMazerat + 2 * i + (facesRight(s) ? 1 : 0);
-          const spear = facesRight(s) ? face - 1 : face + 1;
-          return hits.includes(spear) && !hits.includes(face);
-        })
-        .map((s, i) => ghostFrom(maze, s, state.nextId + i))
-    : [];
+  const leavesGhost = (s: Mazerat, i: number): boolean => {
+    const face = firstMazerat + 2 * i + (facesRight(s) ? 1 : 0);
+    const spear = facesRight(s) ? face - 1 : face + 1;
+    return ghostsOn && hits.includes(spear) && !hits.includes(face);
+  };
+  const newGhosts = state.mazerats
+    .filter(leavesGhost)
+    .map((s, i) => ghostFrom(maze, s, state.nextId + i));
   const survivors = state.mazerats.filter((_, i) => !mazeratHit(i));
   const slides = state.motion.mazerats.filter((_, i) => !mazeratHit(i));
   const ghosts = [...state.ghosts.filter((_, i) => !ghostHit(i)), ...newGhosts];
@@ -303,14 +324,15 @@ export function step(state: GameState, input: InputState): GameState {
     maxEnemies(state.skill) - ghosts.length,
     state.nextId + newGhosts.length,
   );
-  const shotDown = hits.includes(targets.length);
+  const shotDown = hits.indexOf(targets.length);
   const move =
-    state.respawn === 0 && !shotDown
+    state.respawn === 0 && shotDown < 0
       ? moveVermazer(maze, state.vermazer, input)
       : undefined;
   // Spec 3D-3: with deadly walls on, a Vermazer that touches a wall dies where it stood, turned,
   // and is out of play for the rest of the tick.
-  const walled = deadlyWalls && move?.touched === true;
+  const wall = deadlyWalls ? move?.touched : undefined;
+  const walled = wall !== undefined;
   const inPlay = move !== undefined && !walled;
   const moved =
     move === undefined
@@ -319,10 +341,11 @@ export function step(state: GameState, input: InputState): GameState {
         ? { ...state.vermazer, heading: move.vermazer.heading }
         : move.vermazer;
   // Spec 3D-3: the Mazerats measure from the grid position, and touch the exact footprint.
-  const touches = (all: readonly Mazerat[]) =>
-    inPlay &&
-    all.some((s) => overlaps(maze, mazeratBox(s), vermazerBox(moved)));
-  const touchedFirst = touches(spawned.mazerats);
+  const toucher = (all: readonly Mazerat[]) =>
+    inPlay
+      ? all.find((s) => overlaps(maze, mazeratBox(s), vermazerBox(moved)))
+      : undefined;
+  const touchedFirst = toucher(spawned.mazerats);
   const nests = spawned.nests.map(nestBox);
   const fired = stepMazerats(
     maze,
@@ -333,14 +356,14 @@ export function step(state: GameState, input: InputState): GameState {
     accuracy(state.skill),
   );
   const { mazerats } = fired;
-  const touched = touchedFirst || touches(mazerats);
+  const touched = touchedFirst ?? toucher(mazerats);
   const stepped = stepGhosts(
     maze,
     fired.rng,
     nests,
     ghosts,
     moved,
-    inPlay && !touched,
+    inPlay && touched === undefined,
     burstChance(state.skill),
   );
   const kept = (_: unknown, i: number) => i !== stepped.burst;
@@ -364,9 +387,25 @@ export function step(state: GameState, input: InputState): GameState {
     spawned.nests.length === 0 &&
     mazerats.length === 0 &&
     stepped.ghosts.length === 0;
+  // Spec 3D-7: at most one of these kills, as each takes the Vermazer out of play for the rest of
+  // the tick (2.4).
+  const death: Death | undefined =
+    shotDown >= 0
+      ? { cause: "shot", centre: centreOf(maze, shotBox(places[shotDown])) }
+      : wall !== undefined
+        ? { cause: "wall", direction: wall }
+        : touched !== undefined
+          ? { cause: "mazerat", centre: centreOf(maze, mazeratBox(touched)) }
+          : stepped.burst >= 0
+            ? {
+                cause: "ghost",
+                centre: centreOf(maze, ghostBox(ghosts[stepped.burst])),
+              }
+            : undefined;
   const life =
-    shotDown || walled || touched || stepped.burst >= 0
+    death !== undefined
       ? {
+          death,
           vermazer: moved,
           lives: Math.max(0, state.lives - 1),
           respawn: RESPAWN_TICKS,
@@ -376,23 +415,15 @@ export function step(state: GameState, input: InputState): GameState {
           ...stepped.ghosts.map(ghostBox),
           ...mazeratShots.map(shotBox),
         ]);
-  // Spec 3D-12 (until WP 11): fire shoots the shot of 2.5 in the one of the 8 directions nearest
-  // the heading, from the grid position.
-  const [fireX, fireY] =
-    DIRECTIONS[Math.round(life.vermazer.heading / 45) % DIRECTIONS.length];
+  // Spec 3D-3: fire shoots along the heading, from the Vermazer's exact position.
   let shot =
     life.respawn > 0 || state.reload > 0 || input.fast || !input.fire
       ? undefined
-      : fireShot(
-          maze,
-          vermazerBox(gridPosition(maze, life.vermazer)),
-          fireX,
-          fireY,
-        );
-  // Spec 2.5 and 4.3: a diagonal shot fired with bouncing on draws its N bounces, the last
-  // draw of the tick.
+      : aimShot(maze, life.vermazer, life.vermazer.heading);
+  // Spec 3D-3 and 4.3: every shot fired with bouncing on draws its N bounces, the last draw of
+  // the tick.
   let rng = stepped.rng;
-  if (shot && bouncing && shot.dx !== 0 && shot.dy !== 0) {
+  if (shot && bouncing) {
     let value: number;
     [value, rng] = nextFloat(rng);
     shot = { ...shot, bounces: Math.floor(value * MOST_BOUNCES) + 1 };
@@ -402,8 +433,6 @@ export function step(state: GameState, input: InputState): GameState {
   const motion = {
     mazerats: mazerats.map((s, i) => slide(spawned.mazerats[i], s, slides[i])),
     ghosts: stepped.ghosts.map((g, i) => slide(unstepped[i], g, ghostSlid[i])),
-    movedShots: flying.shots.length,
-    shots: flying.slides,
     mazeratShots: enemy.slides,
   };
   const bonus = cleared ? levelBonus(life.lives, ticks) : 0;
@@ -433,6 +462,11 @@ export function step(state: GameState, input: InputState): GameState {
     bursts: ghosts
       .filter((_, i) => i === stepped.burst)
       .map(({ x, y }) => ({ x, y })),
+    wallContacts: flying.contacts,
+    mazeratsKilled: state.mazerats
+      .filter((s, i) => mazeratHit(i) && !leavesGhost(s, i))
+      .map((s) => faceHalf(maze, s)),
+    mazeratsFired: fired.fired,
   };
   if (shot === undefined) {
     return {
@@ -449,6 +483,11 @@ export function step(state: GameState, input: InputState): GameState {
   };
 }
 
+// Spec 3D-7: the centre of a footprint, wrapped into the maze.
+function centreOf(maze: Grid, box: Box): Point {
+  return wrap(maze, { x: box.x + box.width / 2, y: box.y + box.height / 2 });
+}
+
 // Spec 2.4 and 2.10: a Mazerat's left and right halves, 2 x 2 cells each.
 function halves(mazerat: Mazerat): Box[] {
   const width = MAZERAT_W / 2;
@@ -460,20 +499,30 @@ function halves(mazerat: Mazerat): Box[] {
   }));
 }
 
-// Spec 2.5 and 3: moves `shots` on (moveShots) each on its own, so that the slide of each, from
-// `slides`, is known for drawing it: a step starts a new slide from where it was, lasting until
-// its next step is due, and a bounce on its first step, which leaves it in place, none.
+// Spec 2.5 and 3: moves the Mazerats' `shots` on (moveShots) each on its own, so that the slide
+// of each, from `slides`, is known for drawing it: a step starts a new slide from where it was,
+// lasting until its next step is due. `places` are where the shots were when they hit, in the
+// order of `hits` (3D-7): where a shot stood if it already overlapped its target, else one step on.
 function flyShots(
   maze: Grid,
   shots: readonly Shot[],
   slides: readonly (Slide | undefined)[],
   targets: readonly Box[],
-  afterBounce: readonly Box[] = [],
-): { shots: Shot[]; hits: number[]; slides: (Slide | undefined)[] } {
+): {
+  shots: Shot[];
+  hits: number[];
+  places: Point[];
+  slides: (Slide | undefined)[];
+} {
   const flights = shots.map((s, i) => {
-    const flight = moveShots(maze, [s], targets, afterBounce);
+    const flight = moveShots(maze, [s], targets);
     return {
       ...flight,
+      places: flight.hits.map((hit) =>
+        overlaps(maze, shotBox(s), targets[hit])
+          ? { x: s.x, y: s.y }
+          : wrap(maze, { x: s.x + s.dx, y: s.y + s.dy }),
+      ),
       slides: flight.shots.map((t) => {
         const age = t.age ?? 0;
         let wait = 0;
@@ -485,6 +534,7 @@ function flyShots(
   return {
     shots: flights.flatMap((f) => f.shots),
     hits: flights.flatMap((f) => f.hits),
+    places: flights.flatMap((f) => f.places),
     slides: flights.flatMap((f) => f.slides),
   };
 }
@@ -588,7 +638,7 @@ function safeSpot(
 // Spec 3D-3 and 2.10: the heading of the first open side of the room at `at`, in the order
 // east, south, west, north. In a generated maze every room has one, because the rooms form a
 // tree; in a maze that is not one, a room with none faces east.
-function startHeading(maze: Grid, at: Point): number {
+export function startHeading(maze: Grid, at: Point): number {
   const open = openSides(maze, roomOf(maze, at));
   const sides = ["right", "bottom", "left", "top"] as const;
   return (
