@@ -160,7 +160,7 @@ interface Setup {
 
 // A level's game at `skill` (A1 if not given), started at the campaign score `score` (0 if not
 // given), in the open field with only what the setup names. The Vermazer faces right (heading
-// 0, 3D-3), so it fires right (3D-12, until WP 11).
+// 0, 3D-3), so it fires right.
 function arena(setup: Setup): GameState {
   const game = campaignGame(1, setup.skill ?? "A1", setup.score ?? 0);
   return {

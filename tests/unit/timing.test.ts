@@ -1,11 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  cellAt,
-  createGrid,
-  wrap,
-  type Grid,
-  type Point,
-} from "../../src/core/grid";
+import { createGrid, wrap, type Grid, type Point } from "../../src/core/grid";
 import { advance, TICK_MS } from "../../src/core/loop";
 import { moveShots, type Shot } from "../../src/core/shots";
 import {
@@ -25,17 +19,17 @@ import { keysFor } from "../aim";
 // - Spec 3D-3 (WP 05): the Vermazer moves 1/3 cell per tick (20 cells/s), or 1/2 with fast
 //   held (30 cells/s); tests/unit/vermazer.test.ts checks this in full. WP 05 removed the 2.2
 //   tests of steps every 3 ticks.
-// - A shot steps one cell on ticks 1, 3, 5, 6, 8, 10, 11, ... after the tick it appears: 3
-//   steps every 5 ticks, 36 cells/s, and it stays put on the ticks between (2.5, v0.25; WP 16c
-//   changed this from one cell per tick). `moveShots` is only called here on shots put
-//   together by hand, which count as shots that appeared on the tick before, so it moves each
-//   of them by one step.
+// - Spec 3D-3 (WP 11): the Vermazer's shot moves 0.6 cells along its heading on every tick
+//   after the tick it appears, 36 cells/s; tests/unit/free-aim.test.ts checks this in full.
+//   The Mazerats' shots still step one cell on ticks 1, 3, 5, 6, 8, 10, 11, ... after the tick
+//   they appear: 3 steps every 5 ticks, 36 cells/s (2.5, v0.25). `moveShots`, which moves them,
+//   is only called here on shots put together by hand, which count as shots that appeared on
+//   the tick before, so it moves each of them by one step.
 // - A shot fires on any tick a fire key is held and at least 13 ticks have passed since the
 //   last shot; tapping cannot fire faster. A shot whose start position is a wall is not fired
 //   and uses no time. No shot is fired while Space is held, but the 13 ticks run on (2.2, 2.5).
 // - Spec 3D-3 and 3D-12 (WP 05): "a fire key" is fire held, and Space is fast held. The
-//   Vermazer fires along its heading, after this tick's turn, and until WP 11 the shot is the one
-//   of 2.5 nearest its heading. Each tick of a test log says the way the Vermazer faces on it:
+//   Vermazer fires along its heading, after this tick's turn and move (WP 11). Each tick of a test log says the way the Vermazer faces on it:
 //   `run` turns it back to face right (heading 0) before each tick, so the tick's turn is the
 //   heading it faces (`fire(dx, dy)`: turned to face (dx, dy), with fire held). Movement is
 //   written as a map direction, made of forward and strafe from that heading.
@@ -47,7 +41,6 @@ type Direction = [name: string, dx: Axis, dy: Axis];
 
 const FIRE_TICKS = 13; // ticks from one shot to the next, at least (2.5)
 const TICKS_PER_SECOND = 60; // 4.3
-const VERMAZER = 4; // the Vermazer's footprint is VERMAZER x VERMAZER cells (2.10)
 const SHOT = 2; // a shot's footprint is SHOT x SHOT cells (2.10)
 
 const DIRECTIONS: Direction[] = [
@@ -102,21 +95,6 @@ function script(ticks: string, keys: Record<string, InputState>): InputState[] {
     if (held === undefined) throw new Error(`No keys for '${c}'`);
     return held;
   });
-}
-
-// Spec 2.5 (v0.25): whether a shot steps on the t-th tick after the tick it appears, and the
-// steps it has taken by then.
-function stepsOn(t: number): boolean {
-  return t > 0 && [0, 1, 3].includes(t % 5);
-}
-
-function stepsBy(t: number): number {
-  return 3 * Math.floor(t / 5) + [0, 1, 1, 2, 2][t % 5];
-}
-
-// The tick after it appears on which a shot takes its k-th step (k >= 1).
-function tickOfStep(k: number): number {
-  return 5 * Math.floor((k - 1) / 3) + [1, 3, 5][(k - 1) % 3];
 }
 
 // first, first + gap, first + 2 * gap, … up to and including `last`.
@@ -209,50 +187,27 @@ function modelShots(
   return ticks;
 }
 
-// Spec 2.10: where a Vermazer's shot appears, not wrapped.
-function spawnFor(vermazer: Point, dx: number, dy: number): Point {
-  return {
-    x:
-      dx < 0
-        ? vermazer.x - SHOT
-        : dx > 0
-          ? vermazer.x + VERMAZER
-          : vermazer.x + 1,
-    y:
-      dy < 0
-        ? vermazer.y - SHOT
-        : dy > 0
-          ? vermazer.y + VERMAZER
-          : vermazer.y + 1,
-  };
+// Spec 3D-3: where a shot fired along (dx, dy) by the Vermazer at v starts, not wrapped. Its
+// centre is the Vermazer's centre plus t (cos, sin), t = 3 / max(|cos|, |sin|): for the eight
+// directions of these tests, 3 (dx, dy) on from the Vermazer's centre.
+function startOf(v: Point, dx: Axis, dy: Axis): Point {
+  return { x: v.x + 2 + 3 * dx - 1, y: v.y + 2 + 3 * dy - 1 };
 }
 
-function fitsShot(maze: Grid, p: Point): boolean {
-  for (let dy = 0; dy < SHOT; dy++) {
-    for (let dx = 0; dx < SHOT; dx++) {
-      if (cellAt(maze, { x: p.x + dx, y: p.y + dy }) === "wall") return false;
-    }
-  }
-  return true;
+function expectNear(actual: Point, expected: Point, what: string): void {
+  expect(actual.x, `${what}: x`).toBeCloseTo(expected.x, 9);
+  expect(actual.y, `${what}: y`).toBeCloseTo(expected.y, 9);
 }
 
-// Spec 2.1, 2.5 and 2.10, the test's own model of a flight with no targets: every position
-// the shot stands on, one cell apart, up to the last one before a wall or a corner gap.
-function flightPath(maze: Grid, start: Point, dx: number, dy: number): Point[] {
-  const path = [wrap(maze, start)];
-  let p = start;
-  for (;;) {
-    const next = { x: p.x + dx, y: p.y + dy };
-    const blocked =
-      !fitsShot(maze, next) ||
-      (dx !== 0 &&
-        dy !== 0 &&
-        !fitsShot(maze, { x: next.x, y: p.y }) &&
-        !fitsShot(maze, { x: p.x, y: next.y }));
-    if (blocked) return path;
-    path.push(wrap(maze, next));
-    p = next;
-  }
+// The shots that appeared on `tick` (counted from 1), told apart by their numbers (WP 10).
+function newShots(
+  states: readonly GameState[],
+  tick: number,
+): GameState["shots"] {
+  const before = tick > 1 ? states[tick - 2].shots : [];
+  return states[tick - 1].shots.filter(
+    (s) => !before.some((p) => p.number === s.number),
+  );
 }
 
 // ===========================================================================================
@@ -332,69 +287,40 @@ describe("4.3 Game loop: 60 ticks per second", () => {
   });
 
   it("in one second, a shot flies 36 cells", () => {
-    // Fired on one tick, then flying for a whole second: 60 more ticks (2.5, v0.25).
+    // Fired on one tick, then flying for a whole second: 60 more ticks of 0.6 cells (3D-3).
     const start = lone();
     const fired = step(start, fire(0, 1));
     expect(fired.shots).toHaveLength(1);
     const flown = advance(fired, NO_INPUT, 0, 1005).state;
     expect(flown.shots).toHaveLength(1);
-    expect(flown.shots[0].x).toBe(fired.shots[0].x);
-    expect(flown.shots[0].y).toBe(fired.shots[0].y + 36);
+    expect(flown.shots[0].x).toBeCloseTo(fired.shots[0].x, 9);
+    expect(flown.shots[0].y).toBeCloseTo(fired.shots[0].y + 36, 9);
   });
 });
 
-describe("2.5 Bullets: 3 steps of one cell every 5 ticks (36 cells/s)", () => {
+describe("2.5 Bullets / 3D-3 Firing: 36 cells/s", () => {
   it.each(DIRECTIONS)(
-    "fired %s, it moves exactly one cell along its line on ticks 1, 3, 5, 6, 8, 10, 11, … after it appears, and not between",
+    "fired %s, it moves 0.6 cells along its line on every tick after it appears (3D-3)",
     (_name, dx, dy) => {
       const states = run(place(field, centre), [
         fire(dx, dy),
         ...repeat(NO_INPUT, 120),
       ]);
       expect(states[0].shots).toHaveLength(1);
-      expect(states[0].shots[0]).toMatchObject(spawnFor(centre, dx, dy));
+      expectNear(states[0].shots[0], startOf(centre, dx, dy), "tick 1");
+      const length = Math.hypot(dx, dy);
       for (let i = 1; i < states.length; i++) {
         expect(states[i].shots, `tick ${i + 1}`).toHaveLength(1);
         const before = states[i - 1].shots[0];
         const after = states[i].shots[0];
-        expect(
+        expectNear(
           {
             x: delta(before.x, after.x, field.width),
             y: delta(before.y, after.y, field.height),
           },
+          { x: (0.6 * dx) / length, y: (0.6 * dy) / length },
           `tick ${i + 1}`,
-        ).toEqual(stepsOn(i) ? { x: dx, y: dy } : { x: 0, y: 0 });
-      }
-    },
-  );
-
-  // One block of the maze (2.10), 16 x 12 cells with walls on its left and top side, which the
-  // wrapping grid also makes its right and bottom side.
-  const block = createGrid(16, 12, ({ x, y }) =>
-    x === 0 || y === 0 ? "wall" : "open",
-  );
-  const start = { x: 6, y: 4 };
-
-  it.each(DIRECTIONS)(
-    "fired %s in a block, it stands on every position up to the wall, one per step, then disappears",
-    (_name, dx, dy) => {
-      const path = flightPath(block, spawnFor(start, dx, dy), dx, dy);
-      expect(path.length).toBeGreaterThan(1);
-      // Its step into the wall is its path.length-th, on that step's tick after it appears.
-      const gone = tickOfStep(path.length);
-      const states = run(place(block, start), [
-        fire(dx, dy),
-        ...repeat(NO_INPUT, gone + 5),
-      ]);
-      // states[i] is i ticks after the tick it appeared on.
-      for (let i = 0; i < gone; i++) {
-        expect(
-          states[i].shots.map((s) => ({ x: s.x, y: s.y })),
-          `tick ${i + 1}`,
-        ).toEqual([path[stepsBy(i)]]);
-      }
-      for (let i = gone; i < states.length; i++) {
-        expect(states[i].shots, `tick ${i + 1}`).toEqual([]);
+        );
       }
     },
   );
@@ -504,9 +430,10 @@ describe("2.5 Bullets: 3 steps of one cell every 5 ticks (36 cells/s)", () => {
       const states = run(start, [fire(dx, dy), ...repeat(NO_INPUT, 60)]);
       const first = states[0].shots[0];
       const later = states[60].shots[0];
-      const shotCells = Math.max(
-        Math.abs(delta(first.x, later.x, field.width)),
-        Math.abs(delta(first.y, later.y, field.height)),
+      // Spec 3D-3: the distance along its line, whatever the heading.
+      const shotCells = Math.hypot(
+        delta(first.x, later.x, field.width),
+        delta(first.y, later.y, field.height),
       );
 
       // The Vermazer moves the same distance any way it goes (3D-3).
@@ -515,12 +442,10 @@ describe("2.5 Bullets: 3 steps of one cell every 5 ticks (36 cells/s)", () => {
         return Math.hypot(end.x - centre.x, end.y - centre.y);
       };
 
-      expect(shotCells).toBe(36);
+      expect(shotCells).toBeCloseTo(36, 9);
       expect(runner(true)).toBeCloseTo(30, 9);
       expect(runner(false)).toBeCloseTo(20, 9);
-      expect(Math.hypot(shotCells * dx, shotCells * dy)).toBeGreaterThan(
-        runner(true),
-      );
+      expect(shotCells).toBeGreaterThan(runner(true));
     },
   );
 });
@@ -536,18 +461,16 @@ describe("2.5 Bullets: holding a fire key fires every 13 ticks", () => {
   );
 
   it.each(DIRECTIONS)(
-    "holding %s, each new shot appears just outside the Vermazer and flies %s",
+    "holding %s, each new shot appears just outside the Vermazer and flies along its heading",
     (_name, dx, dy) => {
       const states = run(place(field, centre), repeat(fire(dx, dy), 30));
+      const length = Math.hypot(dx, dy);
       for (const tick of [1, 14, 27]) {
-        const added = states[tick - 1].shots.filter(
-          (s) =>
-            !(tick > 1 ? states[tick - 2].shots : []).some(
-              (p) => p.x + p.dx === s.x && p.y + p.dy === s.y,
-            ),
-        );
+        const added = newShots(states, tick);
         expect(added, `tick ${tick}`).toHaveLength(1);
-        expect(added[0]).toMatchObject({ ...spawnFor(centre, dx, dy), dx, dy });
+        expectNear(added[0], startOf(centre, dx, dy), `tick ${tick}`);
+        expect(added[0].dx, `tick ${tick}`).toBeCloseTo(dx / length, 9);
+        expect(added[0].dy, `tick ${tick}`).toBeCloseTo(dy / length, 9);
       }
     },
   );
@@ -607,10 +530,11 @@ describe("2.5 Bullets: holding a fire key fires every 13 ticks", () => {
       const states = run(place(field, centre), log);
       expect(fireTicks(place(field, centre), log)).toEqual([1, 14, 27]);
       // The shot on tick 14 starts just outside the Vermazer and flies the new way.
-      const spawn = spawnFor(centre, dx, dy);
-      expect(
-        states[13].shots.filter((s) => s.x === spawn.x && s.y === spawn.y),
-      ).toEqual([expect.objectContaining({ dx, dy })]);
+      const added = newShots(states, 14);
+      expect(added).toHaveLength(1);
+      expectNear(added[0], startOf(centre, dx, dy), "tick 14");
+      expect(added[0].dx).toBeCloseTo(dx / Math.hypot(dx, dy), 9);
+      expect(added[0].dy).toBeCloseTo(dy / Math.hypot(dx, dy), 9);
     }
   });
 
@@ -628,7 +552,7 @@ describe("2.5 Bullets: holding a fire key fires every 13 ticks", () => {
 describe("2.5 Bullets: a shot with no room to start is not fired and uses no time", () => {
   // A single wall cell where a shot fired up from the Vermazer at the centre would start; a shot
   // fired right has room, and never comes near that cell.
-  const up = spawnFor(centre, 0, -1);
+  const up = startOf(centre, 0, -1);
   const maze = openExcept(field.width, field.height, [up]);
   // Fire held, turned to face up (heading 270).
   const blocked = (keys: InputState): boolean => keys.fire && keys.turn === 270;
@@ -720,16 +644,20 @@ describe("2.2 Vermazer / 2.5 Bullets: no shot is fired while Space is held", () 
     expect(fireTicks(place(field, centre), log)).toEqual(shots);
   });
 
-  it("shots in flight fly on, on the 2.5 cycle, while Space is held", () => {
+  it("shots in flight fly on, 0.6 cells a tick, while Space is held", () => {
     const log = [fire(1, 1), ...repeat(input(-1, 0, 1, 1, true), 40)];
     const states = run(place(field, centre), log);
-    const spawn = spawnFor(centre, 1, 1);
+    const start = startOf(centre, 1, 1);
     states.forEach((state, i) => {
       expect(state.shots, `tick ${i + 1}`).toHaveLength(1);
-      expect(state.shots[0]).toMatchObject({
-        x: spawn.x + stepsBy(i),
-        y: spawn.y + stepsBy(i),
-      });
+      expectNear(
+        state.shots[0],
+        {
+          x: start.x + 0.6 * Math.SQRT1_2 * i,
+          y: start.y + 0.6 * Math.SQRT1_2 * i,
+        },
+        `tick ${i + 1}`,
+      );
     });
   });
 });
