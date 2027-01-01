@@ -28,7 +28,14 @@ import {
   vermazerShotModel,
 } from "./models";
 import { figuresView, verticalFov, wallsNear } from "./view";
-import { floorGrid, guideModel, guideStrip, skyModel } from "./world";
+import {
+  arrowGeometry,
+  floorGrid,
+  guideArrow,
+  guideModel,
+  guideStrip,
+  skyModel,
+} from "./world";
 import { throughWalls } from "./xray";
 
 // Spec 3D-6: the palette's colours for the world.
@@ -285,18 +292,27 @@ export function createRenderer(
     scene.add(grid);
   }
 
-  // Spec 3D-7, Maze guide: one strip, placed for each frame of a game.
+  // Spec 3D-7, Maze guide: one strip and one arrow, placed for each frame of a game.
   const guide = guideModel();
-  scene.add(guide);
+  const arrowModel = guideModel();
+  scene.add(guide, arrowModel);
   function placeGuide(maze: Grid, view: Point, game?: GameFrame): void {
     const strip = game && guideStrip(game.current);
+    const arrow = game && guideArrow(game.current);
     guide.visible = strip !== undefined;
-    if (strip === undefined) return;
+    arrowModel.visible = arrow !== undefined;
+    if (strip === undefined || arrow === undefined) return;
     const at = nearest(maze, view, strip);
     guide.position.set(at.x, 0, at.y);
     guide.scale.set(strip.width, 1, strip.height);
     guide.material.color.setHex(strip.colour);
     guide.material.opacity = strip.opacity;
+    const tip = nearest(maze, view, arrow);
+    arrowModel.position.set(tip.x, 0, tip.y);
+    arrowModel.geometry.dispose();
+    arrowModel.geometry = arrowGeometry(arrow.outline);
+    arrowModel.material.color.setHex(arrow.colour);
+    arrowModel.material.opacity = arrow.opacity;
   }
 
   // Pushed back a little, so that the edge lines are not hidden by the faces they lie on.

@@ -6,15 +6,16 @@ import { gridPosition } from "./vermazer";
 // Spec 2.10: a side of a room.
 export type Side = "left" | "right" | "top" | "bottom";
 
-const STEPS: Record<Side, Point> = {
+// The way out through each side.
+export const STEPS: Record<Side, Point> = {
   left: { x: -1, y: 0 },
   right: { x: 1, y: 0 },
   top: { x: 0, y: -1 },
   bottom: { x: 0, y: 1 },
 };
 
-// Spec 3.3: the letters that have a maze guide.
-const GUIDE_LETTERS = "ABCDE";
+// Spec 3D-7: the digits that have a maze guide, at every letter.
+const GUIDE_DIGITS = "12345";
 
 // Spec 2.10: the room `cell` belongs to, the room of its block, named by the room's top-left
 // open cell, wrapped into the maze. A block is its room's open cells with the wall lines along
@@ -66,31 +67,37 @@ function neighbour(maze: Grid, room: Point, side: Side): Point {
   });
 }
 
-// Spec 3.3: the maze guide of `state`: the target nest (its index in `state.nests`), the path
-// of rooms from the Vermazer's room to the target's, both included, the guide room and the
-// side through which the path leaves it. Undefined at letters F to Z, while the Vermazer is out
-// of play, with no nest left, or with no room with 3 or 4 open sides on the path before the
-// target's room. Rooms are named by their top-left open cells.
+// Spec 3.3 and 3D-7: the maze guide of `state`: the target (its index in `state.nests`, or with
+// no nest left in the Mazerats followed by the ghosts), the path of rooms from the Vermazer's
+// room to the target's, both included, the guide room and the side through which the path leaves
+// it. Undefined at digits 6 to 9, while the Vermazer is out of play, with no nest, Mazerat or
+// ghost left, or with no room with 3 or 4 open sides on the path before the target's room. Rooms
+// are named by their top-left open cells.
 export function mazeGuide(
   state: GameState,
 ): { target: number; path: Point[]; room: Point; exit: Side } | undefined {
-  const { maze, vermazer, nests } = state;
-  if (!GUIDE_LETTERS.includes(state.skill[0]) || state.respawn > 0) {
+  const { maze, vermazer, nests, mazerats, ghosts } = state;
+  if (!GUIDE_DIGITS.includes(state.skill[1]) || state.respawn > 0) {
     return undefined;
   }
   const key = (p: Point): number => p.y * maze.width + p.x;
   // Spec 3D-3: from the Vermazer's grid position.
   const at = gridPosition(maze, vermazer);
   const from = roomOf(maze, { x: at.x + 2, y: at.y + 2 });
-  const rooms = nests.map((n) => roomOf(maze, { x: n.x + 2, y: n.y + 2 }));
-  const nestRooms = new Set(rooms.map(key));
+  const roomsAt = (figures: readonly Point[], dx: number, dy: number) =>
+    figures.map(({ x, y }) => roomOf(maze, { x: x + dx, y: y + dy }));
+  const rooms =
+    nests.length > 0
+      ? roomsAt(nests, 2, 2)
+      : [...roomsAt(mazerats, 2, 1), ...roomsAt(ghosts, 1, 1)];
+  const targetRooms = new Set(rooms.map(key));
   // A breadth-first search over the joined rooms, keeping how each room was reached. The rooms
   // form a tree, so the one path to a room is also the shortest. It stops once every room as
-  // few joins away as the nearest nest's room has been reached.
+  // few joins away as the nearest target's room has been reached.
   const reached = new Map<number, { joins: number; from?: Point; side?: Side }>(
     [[key(from), { joins: 0 }]],
   );
-  let nearest = nestRooms.has(key(from)) ? 0 : Infinity;
+  let nearest = targetRooms.has(key(from)) ? 0 : Infinity;
   const queue = [from];
   for (let i = 0; i < queue.length; i++) {
     const at = queue[i];
@@ -100,11 +107,11 @@ export function mazeGuide(
       const next = neighbour(maze, at, side);
       if (reached.has(key(next))) continue;
       reached.set(key(next), { joins, from: at, side });
-      if (nestRooms.has(key(next))) nearest = Math.min(nearest, joins);
+      if (targetRooms.has(key(next))) nearest = Math.min(nearest, joins);
       queue.push(next);
     }
   }
-  // The nest whose room is the fewest joins away, the first placed on a tie.
+  // The one whose room is the fewest joins away, the first in order on a tie.
   let target = -1;
   let best = Infinity;
   rooms.forEach((room, i) => {

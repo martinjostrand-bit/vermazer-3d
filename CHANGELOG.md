@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.1.0 – 2027-01-01 – M5, Aiming and hints
+
+- The Vermazer's shot sounds like a muffled laser gun.
+- A crosshair shows where the Vermazer's shots go while it is in play in first person.
+- The maze guide has an arrow on the floor in front of its strip, pointing out through the doorway to take.
+- The maze guide is shown at every letter at digits 1 to 5, and never at digits 6 to 9, in place of the letters A to E at any digit.
+- With no nest left, the maze guide leads to the nearest Mazerat or ghost.
+
 ## 1.0.0 – 2026-12-26 – M4, Game flow, sound and campaign
 
 - Sounds for shots, killed Mazerats and ghosts, nest explosions, nest hits, deaths and, new, Mazerats' steps, made at run time. Those of Mazerats, ghosts and nests come from where they are, as heard by the Vermazer at its heading.
